@@ -8,8 +8,9 @@ A tamper-evident, append-only audit log for legal documents, built on the Certif
 
 DeedLog stores document hashes and a little metadata, never the documents. Each submission gets a
 receipt. With that receipt and the log's public key, anyone can check offline that a document
-version was logged at a given time, and any client that remembers an old tree head can check that
-the log never rewrote its history since. None of this depends on trusting the operator's database.
+version is included in a tree head the log signed, along with the time the log put on that head.
+A client that saves a tree head can later check that each newer head only adds entries after it.
+Neither check depends on trusting the operator's database.
 
 ## The problem
 
@@ -22,9 +23,11 @@ when the database is the thing in dispute. DeedLog is the tool I wanted then.
 
 The wider version of this problem is land. In Bangladesh, forged and back-dated land deeds are a
 long running source of disputes, and they work because records can be changed quietly after the
-fact. A log like this does not stop anyone writing a false deed, but it does make it impossible to
-slip a document in with an earlier date, or swap one out, without the change being visible to
-everyone who kept a receipt.
+fact. A log like this does not stop anyone writing a false deed, and the operator still chooses
+the time it signs. What it adds is a signed tree head for every entry. Once a client has saved a
+head, the operator cannot remove, swap or insert entries in the part of the log that head covers
+without its later heads failing a consistency check against the saved one. Someone still has to
+run that check, and gossip between clients is not built yet (see Limitations).
 
 ## How it works
 
