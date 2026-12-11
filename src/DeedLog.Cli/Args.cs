@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using DeedLog.Core;
 
@@ -5,28 +6,55 @@ namespace DeedLog.Cli;
 
 internal sealed class UsageException(string message) : Exception(message);
 
+internal sealed class HelpRequested : Exception;
+
 internal sealed class Args
 {
     private readonly List<string> _positional = [];
     private readonly Dictionary<string, string> _flags = new(StringComparer.Ordinal);
 
-    public static Args Parse(IEnumerable<string> raw)
+    /// <summary>
+    /// Parses the arguments after the command. Anything not listed is an error: a mistyped flag
+    /// such as --doc must not quietly turn a document check into a pass.
+    /// </summary>
+    public static Args Parse(IEnumerable<string> raw, int positionals, params string[] flags)
     {
         var args = new Args();
         using var e = raw.GetEnumerator();
         while (e.MoveNext())
         {
             var current = e.Current;
+            if (current is "-h" or "--help")
+            {
+                throw new HelpRequested();
+            }
             if (current.StartsWith("--", StringComparison.Ordinal))
             {
-                if (!e.MoveNext())
+                var name = current[2..];
+                if (!flags.Contains(name, StringComparer.Ordinal))
+                {
+                    throw new UsageException($"unknown option {current}");
+                }
+                if (args._flags.ContainsKey(name))
+                {
+                    throw new UsageException($"{current} given more than once");
+                }
+                if (!e.MoveNext() || e.Current.StartsWith("--", StringComparison.Ordinal))
                 {
                     throw new UsageException($"{current} needs a value");
                 }
-                args._flags[current[2..]] = e.Current;
+                args._flags[name] = e.Current;
+            }
+            else if (current.Length > 1 && current.StartsWith('-'))
+            {
+                throw new UsageException($"unknown option {current}");
             }
             else
             {
+                if (args._positional.Count == positionals)
+                {
+                    throw new UsageException($"unexpected argument '{current}'");
+                }
                 args._positional.Add(current);
             }
         }
@@ -50,8 +78,22 @@ internal static class Files
         return value ?? throw new JsonException($"{path} is empty");
     }
 
-    public static void WriteJson<T>(string path, T value) =>
-        File.WriteAllText(path, JsonSerializer.Serialize(value, DeedLogJson.Options) + "\n");
+    // Written to a temporary file and renamed over the old one, so a crash part way through never
+    // leaves a truncated tree head behind.
+    public static void WriteJson<T>(string path, T value)
+    {
+        var full = Path.GetFullPath(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        var temp = full + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(value, DeedLogJson.Options) + "\n");
+        File.Move(temp, full, overwrite: true);
+    }
+
+    public static byte[] Sha256(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return SHA256.HashData(stream);
+    }
 
     public static byte[] ReadPublicKey(string path)
     {
@@ -59,8 +101,13 @@ internal static class Files
         if (text.StartsWith('{'))
         {
             using var json = JsonDocument.Parse(text);
-            text = json.RootElement.GetProperty("publicKey").GetString()
-                ?? throw new FormatException($"{path} has no publicKey");
+            if (json.RootElement.ValueKind != JsonValueKind.Object
+                || !json.RootElement.TryGetProperty("publicKey", out var property)
+                || property.ValueKind != JsonValueKind.String)
+            {
+                throw new FormatException($"{path} has no publicKey string");
+            }
+            text = property.GetString()!;
         }
 
         var key = Convert.FromBase64String(text);

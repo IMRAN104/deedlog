@@ -1,5 +1,4 @@
 using System.Net.Http.Json;
-using System.Security.Cryptography;
 using System.Text.Json;
 using DeedLog.Cli;
 using DeedLog.Core;
@@ -21,18 +20,23 @@ if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
     return args.Length == 0 ? 2 : 0;
 }
 
-var parsed = Args.Parse(args.Skip(1));
+var rest = args.Skip(1);
 
 try
 {
     return args[0] switch
     {
-        "verify" => Verify(parsed),
-        "check-consistency" => CheckConsistency(parsed),
-        "follow" => await Follow(parsed),
-        "hash" => Hash(parsed),
+        "verify" => Verify(Args.Parse(rest, 1, "key", "document")),
+        "check-consistency" => CheckConsistency(Args.Parse(rest, 3, "key")),
+        "follow" => await Follow(Args.Parse(rest, 0, "log", "key", "state")),
+        "hash" => Hash(Args.Parse(rest, 1)),
         _ => throw new UsageException($"unknown command '{args[0]}'"),
     };
+}
+catch (HelpRequested)
+{
+    Console.WriteLine(Usage);
+    return 0;
 }
 catch (UsageException e)
 {
@@ -41,7 +45,7 @@ catch (UsageException e)
     Console.Error.WriteLine(Usage);
     return 2;
 }
-catch (Exception e) when (e is IOException or JsonException or FormatException or HttpRequestException or UnauthorizedAccessException or KeyNotFoundException or TaskCanceledException)
+catch (Exception e) when (e is IOException or JsonException or FormatException or HttpRequestException or UnauthorizedAccessException or TaskCanceledException)
 {
     Console.Error.WriteLine($"error: {e.Message}");
     return 2;
@@ -55,7 +59,7 @@ static int Verify(Args a)
     var result = LogChecks.VerifyReceipt(receipt, key);
     if (result.Ok && a.Optional("document") is { } documentPath)
     {
-        var actual = SHA256.HashData(File.ReadAllBytes(documentPath));
+        var actual = Files.Sha256(documentPath);
         if (!MerkleHash.AreEqual(actual, receipt.Entry.DocumentHash))
         {
             result = CheckResult.Fail(
@@ -92,19 +96,27 @@ static async Task<int> Follow(Args a)
     var latest = await http.GetFromJsonAsync<SignedTreeHead>("sth", DeedLogJson.Options)
         ?? throw new JsonException("log returned an empty tree head");
 
+    // Check signatures before asking the log for anything else, so a forged head is reported as a
+    // failed check rather than whatever error the proof request runs into.
+    if (!latest.HasValidSignature(key))
+    {
+        return Report(CheckResult.Fail("the log's tree head signature is not valid for this public key"));
+    }
+
     if (!File.Exists(statePath))
     {
-        if (!latest.HasValidSignature(key))
-        {
-            return Report(CheckResult.Fail("the log's tree head signature is not valid for this public key"));
-        }
         Files.WriteJson(statePath, latest);
         return Report(CheckResult.Pass($"no saved tree head yet, now trusting size {latest.TreeSize} and saved it to {statePath}"));
     }
 
     var trusted = Files.ReadJson<SignedTreeHead>(statePath);
+    if (!trusted.HasValidSignature(key))
+    {
+        return Report(CheckResult.Fail($"the saved tree head in {statePath} is not signed by this public key"));
+    }
+
     ConsistencyProof? proof = null;
-    if (latest.TreeSize >= trusted.TreeSize)
+    if (latest.TreeSize > trusted.TreeSize)
     {
         proof = await http.GetFromJsonAsync<ConsistencyProof>(
             $"proof/consistency?from={trusted.TreeSize}&to={latest.TreeSize}", DeedLogJson.Options);
@@ -125,7 +137,7 @@ static async Task<int> Follow(Args a)
 static int Hash(Args a)
 {
     var path = a.Positional(0, "file");
-    Console.WriteLine(Hex.Encode(SHA256.HashData(File.ReadAllBytes(path))));
+    Console.WriteLine(Hex.Encode(Files.Sha256(path)));
     return 0;
 }
 
