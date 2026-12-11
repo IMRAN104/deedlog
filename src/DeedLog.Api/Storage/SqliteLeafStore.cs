@@ -17,7 +17,7 @@ public interface ILeafStore
 }
 
 // One table, hashes and metadata only. Hashes are stored as hex text so the database can be read
-// (and, for the demo, tampered with) from the sqlite3 shell.
+// from the sqlite3 shell.
 public sealed class SqliteLeafStore(string databasePath) : ILeafStore
 {
     private readonly string _connectionString = new SqliteConnectionStringBuilder

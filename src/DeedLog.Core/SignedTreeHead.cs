@@ -5,9 +5,7 @@ using NSec.Cryptography;
 
 namespace DeedLog.Core;
 
-/// <summary>
-/// The log's signed statement: "at this time my tree had this many leaves and this root".
-/// </summary>
+/// <summary>The log's signed tree size, root hash and timestamp.</summary>
 public sealed record SignedTreeHead
 {
     public required long TreeSize { get; init; }

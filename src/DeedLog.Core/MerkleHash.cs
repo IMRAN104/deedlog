@@ -4,15 +4,9 @@ using System.Security.Cryptography;
 namespace DeedLog.Core;
 
 /// <summary>
-/// RFC 6962 section 2.1 hashing: SHA-256 with a one byte prefix that separates leaves from interior nodes.
+/// RFC 6962 section 2.1 hashing: SHA-256 with a 0x00 prefix for leaves and 0x01 for interior nodes,
+/// so a node can never be passed off as a leaf (second preimage protection).
 /// </summary>
-/// <remarks>
-/// Why the prefixes matter: an interior node hashes the 64 bytes left || right. Without a prefix those
-/// same 64 bytes are also a perfectly valid leaf, so anyone could take two sibling hashes, call their
-/// concatenation a "leaf" and produce a working inclusion proof for data that was never logged
-/// (a second preimage against the tree). With 0x00 for leaves and 0x01 for nodes the two inputs can
-/// never collide, because they differ in the first byte.
-/// </remarks>
 public static class MerkleHash
 {
     public const int Size = 32;
