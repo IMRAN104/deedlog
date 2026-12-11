@@ -78,6 +78,20 @@ public sealed class ApiTests : IDisposable
         Assert.Equal(rootBefore, after.RootHash);
     }
 
+    [Fact]
+    public async Task Signing_key_file_is_only_readable_by_its_owner()
+    {
+        await using var app = StartApi();
+        await app.CreateClient().GetStringAsync("/sth");
+
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(
+                UnixFileMode.UserRead | UnixFileMode.UserWrite,
+                File.GetUnixFileMode(Path.Combine(_dataDir, "log.key")));
+        }
+    }
+
     [Theory]
     [InlineData("document_hash = '0000000000000000000000000000000000000000000000000000000000000000'")]
     [InlineData("submitted_at = submitted_at + 1")]

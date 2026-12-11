@@ -20,10 +20,17 @@ public static class SigningKeyFile
         }
 
         var signer = TreeHeadSigner.Generate();
-        File.WriteAllText(path, Convert.ToBase64String(signer.ExportPrivateKey()) + "\n");
+
+        // Create the file owner-only from the start, so the key is never readable by anyone else,
+        // and fail rather than overwrite a key that appeared in the meantime.
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
         if (!OperatingSystem.IsWindows())
         {
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        }
+        using (var writer = new StreamWriter(path, options))
+        {
+            writer.Write(Convert.ToBase64String(signer.ExportPrivateKey()) + "\n");
         }
 
         logger.LogWarning("no signing key at {Path}, generated a new one", path);
