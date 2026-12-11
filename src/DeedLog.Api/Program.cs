@@ -1,6 +1,78 @@
+using DeedLog.Api;
+using DeedLog.Api.Storage;
+using DeedLog.Core;
+
 var builder = WebApplication.CreateBuilder(args);
+
+var databasePath = builder.Configuration["DeedLog:DatabasePath"] ?? "data/deedlog.db";
+var keyPath = builder.Configuration["DeedLog:KeyPath"] ?? "data/log.key";
+
+builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.WriteIndented = true);
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<ILeafStore>(new SqliteLeafStore(databasePath));
+builder.Services.AddSingleton(sp => SigningKeyFile.LoadOrCreate(keyPath, sp.GetRequiredService<ILogger<Program>>()));
+builder.Services.AddSingleton<TransparencyLog>();
+builder.Services.AddSingleton<EntryAppender>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<EntryAppender>());
+
 var app = builder.Build();
 
-app.MapGet("/", () => "deedlog");
+var store = app.Services.GetRequiredService<ILeafStore>();
+var log = app.Services.GetRequiredService<TransparencyLog>();
+await store.InitializeAsync();
+var stored = await store.LoadAllAsync();
+log.Load(stored.Select(l => l.LeafHash));
+app.Logger.LogInformation(
+    "loaded {Count} leaves from {Path}, root {Root}",
+    stored.Count, databasePath, Hex.Encode(log.CurrentHead.RootHash));
+
+app.MapPost("/entries", async (SubmitEntry body, EntryAppender appender, CancellationToken ct) =>
+{
+    if (!Hex.TryDecodeHash(body.DocumentHash, out var documentHash))
+    {
+        return Results.BadRequest(new { error = "documentHash must be a SHA-256 as 64 hex characters" });
+    }
+    if (LogEntry.CheckMetadata(body.Metadata) is { } problem)
+    {
+        return Results.BadRequest(new { error = problem });
+    }
+
+    var receipt = await appender.SubmitAsync(documentHash, body.Metadata ?? new Dictionary<string, string>(), ct);
+    return Results.Ok(receipt);
+});
+
+app.MapGet("/sth", (TransparencyLog log) => log.CurrentHead);
+
+app.MapGet("/public-key", (TransparencyLog log) =>
+    new { algorithm = "Ed25519", publicKey = Convert.ToBase64String(log.PublicKey) });
+
+app.MapGet("/proof/inclusion", (long index, long? size, TransparencyLog log) =>
+{
+    var treeSize = size ?? log.CurrentHead.TreeSize;
+    if (treeSize > log.Size || index < 0 || index >= treeSize)
+    {
+        return Results.BadRequest(new { error = $"need 0 <= index < size <= {log.Size}, got index {index} and size {treeSize}" });
+    }
+
+    var (leafHash, proof) = log.InclusionProof(index, treeSize);
+    return Results.Ok(new InclusionProofResponse(index, treeSize, Hex.Encode(leafHash), proof.Select(p => Hex.Encode(p)).ToList()));
+});
+
+app.MapGet("/proof/consistency", (long from, long? to, TransparencyLog log) =>
+{
+    var newSize = to ?? log.CurrentHead.TreeSize;
+    if (from < 0 || from > newSize || newSize > log.Size)
+    {
+        return Results.BadRequest(new { error = $"need 0 <= from <= to <= {log.Size}, got from {from} and to {newSize}" });
+    }
+
+    return Results.Ok(new ConsistencyProof { From = from, To = newSize, Proof = log.ConsistencyProof(from, newSize) });
+});
 
 app.Run();
+
+internal sealed record SubmitEntry(string? DocumentHash, Dictionary<string, string>? Metadata);
+
+internal sealed record InclusionProofResponse(long LeafIndex, long TreeSize, string LeafHash, IReadOnlyList<string> Proof);
+
+public partial class Program;
