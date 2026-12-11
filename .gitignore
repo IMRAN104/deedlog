@@ -1,0 +1,23 @@
+bin/
+obj/
+*.user
+*.suo
+.vs/
+.vscode/
+.idea/
+TestResults/
+*.trx
+coverage*/
+publish/
+artifacts/
+
+# local runtime data: the SQLite log and the signing key
+data/
+*.db
+*.db-shm
+*.db-wal
+*.key
+demo-out/
+
+BRIEF.md
+STATUS.md
