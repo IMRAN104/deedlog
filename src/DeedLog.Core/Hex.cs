@@ -33,7 +33,11 @@ public sealed class HexBytesConverter : JsonConverter<byte[]>
 {
     public override byte[] Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
-        var text = reader.GetString() ?? throw new JsonException("expected a hex string, got null");
+        if (reader.TokenType != JsonTokenType.String)
+        {
+            throw new JsonException($"expected a hex string, got {reader.TokenType}");
+        }
+        var text = reader.GetString()!;
         try
         {
             return Hex.Decode(text);

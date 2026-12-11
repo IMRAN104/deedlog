@@ -96,6 +96,7 @@ public class TreeHeadTests
 
         Assert.False(LogChecks.VerifyExtension(old, current, null, signer.PublicKey).Ok);
         Assert.False(LogChecks.VerifyExtension(old, current, proof with { From = 6 }, signer.PublicKey).Ok);
+        Assert.False(LogChecks.VerifyExtension(current, current, proof with { From = 20, Proof = null! }, signer.PublicKey).Ok);
         Assert.False(LogChecks.VerifyExtension(old, current with { TreeSize = 21 }, proof, signer.PublicKey).Ok);
     }
 

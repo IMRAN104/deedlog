@@ -40,6 +40,11 @@ public static class LogChecks
     /// <summary>Checks a receipt offline: tree head signature, then the entry's path to that root.</summary>
     public static CheckResult VerifyReceipt(Receipt receipt, ReadOnlySpan<byte> publicKey)
     {
+        if (receipt.TreeHead is null || receipt.Entry is null || receipt.InclusionProof is null)
+        {
+            return CheckResult.Fail("receipt is missing its tree head, entry or inclusion proof");
+        }
+
         var head = receipt.TreeHead;
         if (!head.HasValidSignature(publicKey))
         {
@@ -77,6 +82,14 @@ public static class LogChecks
         ConsistencyProof? proof,
         ReadOnlySpan<byte> publicKey)
     {
+        if (trusted is null || candidate is null)
+        {
+            return CheckResult.Fail("a tree head is missing");
+        }
+        if (proof is { Proof: null })
+        {
+            return CheckResult.Fail("the consistency proof has no proof hashes");
+        }
         if (!trusted.HasValidSignature(publicKey))
         {
             return CheckResult.Fail("the old tree head signature is not valid for this public key");
@@ -119,5 +132,8 @@ public static class LogChecks
     }
 
     private static string Format(long unixMilliseconds) =>
-        DateTimeOffset.FromUnixTimeMilliseconds(unixMilliseconds).UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss 'UTC'");
+        unixMilliseconds >= DateTimeOffset.MinValue.ToUnixTimeMilliseconds()
+        && unixMilliseconds <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()
+            ? DateTimeOffset.FromUnixTimeMilliseconds(unixMilliseconds).UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss 'UTC'")
+            : $"at unix time {unixMilliseconds} ms";
 }

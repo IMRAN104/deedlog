@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using DeedLog.Core;
 
 namespace DeedLog.Tests;
@@ -87,6 +88,81 @@ public class ReceiptTests
         var back = JsonSerializer.Deserialize<Receipt>(json, DeedLogJson.Options)!;
 
         Assert.True(LogChecks.VerifyReceipt(back, signer.PublicKey).Ok);
+    }
+
+    [Theory]
+    [InlineData("treeHead")]
+    [InlineData("entry")]
+    [InlineData("inclusionProof")]
+    [InlineData("entry.metadata")]
+    [InlineData("entry.metadata.kind")]
+    [InlineData("treeHead.rootHash")]
+    [InlineData("treeHead.signature")]
+    public void Receipts_with_null_fields_fail_cleanly(string path)
+    {
+        var (json, key) = SignedReceiptJson();
+        var parts = path.Split('.');
+        var parent = parts[..^1].Aggregate(json, (node, name) => node[name]!.AsObject());
+        parent[parts[^1]] = null;
+
+        var receipt = JsonSerializer.Deserialize<Receipt>(json.ToJsonString(), DeedLogJson.Options)!;
+
+        Assert.False(LogChecks.VerifyReceipt(receipt, key).Ok);
+    }
+
+    [Fact]
+    public void Hex_fields_must_be_strings()
+    {
+        var (json, _) = SignedReceiptJson();
+        json["treeHead"]!["rootHash"] = 123;
+
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<Receipt>(json.ToJsonString(), DeedLogJson.Options));
+    }
+
+    [Fact]
+    public void Timestamps_outside_the_calendar_do_not_crash_the_check()
+    {
+        using var signer = TreeHeadSigner.Generate();
+        var entry = Entry(new() { ["kind"] = "deed" });
+        var root = entry.LeafHash();
+        var stamp = long.MaxValue;
+        var head = new SignedTreeHead
+        {
+            TreeSize = 1,
+            RootHash = root,
+            Timestamp = stamp,
+            Signature = SignRaw(signer, SignedTreeHead.BytesToSign(1, root, stamp)),
+        };
+        var receipt = new Receipt { LeafIndex = 0, Entry = entry, InclusionProof = [], TreeHead = head };
+
+        var result = LogChecks.VerifyReceipt(receipt, signer.PublicKey);
+
+        Assert.True(result.Ok);
+        Assert.Contains(stamp.ToString(), result.Message);
+    }
+
+    private static byte[] SignRaw(TreeHeadSigner signer, byte[] data)
+    {
+        using var key = NSec.Cryptography.Key.Import(
+            NSec.Cryptography.SignatureAlgorithm.Ed25519,
+            signer.ExportPrivateKey(),
+            NSec.Cryptography.KeyBlobFormat.RawPrivateKey);
+        return NSec.Cryptography.SignatureAlgorithm.Ed25519.Sign(key, data);
+    }
+
+    private static (JsonObject Json, byte[] Key) SignedReceiptJson()
+    {
+        using var signer = TreeHeadSigner.Generate();
+        var entry = Entry(new() { ["kind"] = "kyc" });
+        var tree = TestTrees.Build([MerkleHash.Leaf([1]), entry.LeafHash()]);
+        var receipt = new Receipt
+        {
+            LeafIndex = 1,
+            Entry = entry,
+            InclusionProof = tree.InclusionProof(1, 2),
+            TreeHead = signer.Sign(2, tree.RootHash(), Now),
+        };
+        return (JsonSerializer.SerializeToNode(receipt, DeedLogJson.Options)!.AsObject(), signer.PublicKey);
     }
 
     private static LogEntry Entry(Dictionary<string, string> metadata, long submittedAt = 1_764_581_400_000) => new()

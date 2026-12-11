@@ -13,7 +13,7 @@ public static class ProofVerifier
         IReadOnlyList<byte[]> proof,
         ReadOnlySpan<byte> rootHash)
     {
-        if (leafIndex < 0 || leafIndex >= treeSize)
+        if (proof is null || leafIndex < 0 || leafIndex >= treeSize)
         {
             return false;
         }
@@ -30,7 +30,7 @@ public static class ProofVerifier
 
         foreach (var p in proof)
         {
-            if (p.Length != MerkleHash.Size || sn == 0)
+            if (p is not { Length: MerkleHash.Size } || sn == 0)
             {
                 return false;
             }
@@ -66,7 +66,7 @@ public static class ProofVerifier
         ReadOnlySpan<byte> newRoot,
         IReadOnlyList<byte[]> proof)
     {
-        if (oldSize < 0 || oldSize > newSize)
+        if (proof is null || oldSize < 0 || oldSize > newSize)
         {
             return false;
         }
@@ -85,7 +85,7 @@ public static class ProofVerifier
         {
             return proof.Count == 0 && MerkleHash.AreEqual(oldRoot, newRoot);
         }
-        if (proof.Count == 0 || proof.Any(p => p.Length != MerkleHash.Size))
+        if (proof.Count == 0 || proof.Any(p => p is not { Length: MerkleHash.Size }))
         {
             return false;
         }
