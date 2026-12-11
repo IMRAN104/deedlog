@@ -1,2 +1,141 @@
-Console.WriteLine("usage: deedlog <command>");
-return 2;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text.Json;
+using DeedLog.Cli;
+using DeedLog.Core;
+
+const string Usage = """
+    usage:
+      deedlog verify <receipt.json> --key <public-key> [--document <file>]
+      deedlog check-consistency <old-sth.json> <new-sth.json> <proof.json> --key <public-key>
+      deedlog follow --log <url> --key <public-key> --state <last-sth.json>
+      deedlog hash <file>
+
+    <public-key> is a file holding the log's base64 Ed25519 public key, or the JSON from GET /public-key.
+    exit codes: 0 verified, 1 verification failed, 2 bad input
+    """;
+
+if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
+{
+    Console.WriteLine(Usage);
+    return args.Length == 0 ? 2 : 0;
+}
+
+var parsed = Args.Parse(args.Skip(1));
+
+try
+{
+    return args[0] switch
+    {
+        "verify" => Verify(parsed),
+        "check-consistency" => CheckConsistency(parsed),
+        "follow" => await Follow(parsed),
+        "hash" => Hash(parsed),
+        _ => throw new UsageException($"unknown command '{args[0]}'"),
+    };
+}
+catch (UsageException e)
+{
+    Console.Error.WriteLine($"error: {e.Message}");
+    Console.Error.WriteLine();
+    Console.Error.WriteLine(Usage);
+    return 2;
+}
+catch (Exception e) when (e is IOException or JsonException or FormatException or HttpRequestException or UnauthorizedAccessException or KeyNotFoundException or TaskCanceledException)
+{
+    Console.Error.WriteLine($"error: {e.Message}");
+    return 2;
+}
+
+static int Verify(Args a)
+{
+    var receipt = Files.ReadJson<Receipt>(a.Positional(0, "receipt.json"));
+    var key = Files.ReadPublicKey(a.Required("key"));
+
+    var result = LogChecks.VerifyReceipt(receipt, key);
+    if (result.Ok && a.Optional("document") is { } documentPath)
+    {
+        var actual = SHA256.HashData(File.ReadAllBytes(documentPath));
+        if (!MerkleHash.AreEqual(actual, receipt.Entry.DocumentHash))
+        {
+            result = CheckResult.Fail(
+                $"{documentPath} hashes to {Hex.Encode(actual)}, the receipt is for {Hex.Encode(receipt.Entry.DocumentHash)}");
+        }
+        else
+        {
+            result = result with { Message = $"{documentPath} matches the receipt; {result.Message}" };
+        }
+    }
+
+    return Report(result);
+}
+
+static int CheckConsistency(Args a)
+{
+    var oldHead = Files.ReadJson<SignedTreeHead>(a.Positional(0, "old-sth.json"));
+    var newHead = Files.ReadJson<SignedTreeHead>(a.Positional(1, "new-sth.json"));
+    var proof = Files.ReadJson<ConsistencyProof>(a.Positional(2, "proof.json"));
+    var key = Files.ReadPublicKey(a.Required("key"));
+
+    return Report(LogChecks.VerifyExtension(oldHead, newHead, proof, key));
+}
+
+// The monitoring loop of a careful client, run once: remember the last tree head, and only ever
+// move forward to a head the log can prove extends it.
+static async Task<int> Follow(Args a)
+{
+    var baseUrl = new Uri(a.Required("log").TrimEnd('/') + "/");
+    var key = Files.ReadPublicKey(a.Required("key"));
+    var statePath = a.Required("state");
+
+    using var http = new HttpClient { BaseAddress = baseUrl, Timeout = TimeSpan.FromSeconds(10) };
+    var latest = await http.GetFromJsonAsync<SignedTreeHead>("sth", DeedLogJson.Options)
+        ?? throw new JsonException("log returned an empty tree head");
+
+    if (!File.Exists(statePath))
+    {
+        if (!latest.HasValidSignature(key))
+        {
+            return Report(CheckResult.Fail("the log's tree head signature is not valid for this public key"));
+        }
+        Files.WriteJson(statePath, latest);
+        return Report(CheckResult.Pass($"no saved tree head yet, now trusting size {latest.TreeSize} and saved it to {statePath}"));
+    }
+
+    var trusted = Files.ReadJson<SignedTreeHead>(statePath);
+    ConsistencyProof? proof = null;
+    if (latest.TreeSize >= trusted.TreeSize)
+    {
+        proof = await http.GetFromJsonAsync<ConsistencyProof>(
+            $"proof/consistency?from={trusted.TreeSize}&to={latest.TreeSize}", DeedLogJson.Options);
+    }
+
+    var result = LogChecks.VerifyExtension(trusted, latest, proof, key);
+    if (result.Ok)
+    {
+        Files.WriteJson(statePath, latest);
+    }
+    else
+    {
+        result = result with { Message = $"{result.Message}. Keeping the saved tree head of size {trusted.TreeSize}" };
+    }
+    return Report(result);
+}
+
+static int Hash(Args a)
+{
+    var path = a.Positional(0, "file");
+    Console.WriteLine(Hex.Encode(SHA256.HashData(File.ReadAllBytes(path))));
+    return 0;
+}
+
+static int Report(CheckResult result)
+{
+    if (result.Ok)
+    {
+        Console.WriteLine($"OK: {result.Message}");
+        return 0;
+    }
+    Console.WriteLine($"FAIL: {result.Message}");
+    return 1;
+}
