@@ -18,6 +18,3 @@ data/
 *.db-wal
 *.key
 demo-out/
-
-BRIEF.md
-STATUS.md
