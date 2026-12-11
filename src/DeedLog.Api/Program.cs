@@ -69,10 +69,13 @@ app.MapGet("/public-key", (TransparencyLog log) =>
 
 app.MapGet("/proof/inclusion", (long index, long? size, TransparencyLog log) =>
 {
+    // Read the size once, after the head: a batch can land at any moment, and the check and the
+    // message have to agree. The tree is never smaller than the head that was signed for it.
     var treeSize = size ?? log.CurrentHead.TreeSize;
-    if (treeSize > log.Size || index < 0 || index >= treeSize)
+    var available = log.Size;
+    if (treeSize > available || index < 0 || index >= treeSize)
     {
-        return Results.BadRequest(new { error = $"need 0 <= index < size <= {log.Size}, got index {index} and size {treeSize}" });
+        return Results.BadRequest(new { error = $"need 0 <= index < size <= {available}, got index {index} and size {treeSize}" });
     }
 
     var (leafHash, proof) = log.InclusionProof(index, treeSize);
@@ -82,9 +85,10 @@ app.MapGet("/proof/inclusion", (long index, long? size, TransparencyLog log) =>
 app.MapGet("/proof/consistency", (long from, long? to, TransparencyLog log) =>
 {
     var newSize = to ?? log.CurrentHead.TreeSize;
-    if (from < 0 || from > newSize || newSize > log.Size)
+    var available = log.Size;
+    if (from < 0 || from > newSize || newSize > available)
     {
-        return Results.BadRequest(new { error = $"need 0 <= from <= to <= {log.Size}, got from {from} and to {newSize}" });
+        return Results.BadRequest(new { error = $"need 0 <= from <= to <= {available}, got from {from} and to {newSize}" });
     }
 
     return Results.Ok(new ConsistencyProof { From = from, To = newSize, Proof = log.ConsistencyProof(from, newSize) });
