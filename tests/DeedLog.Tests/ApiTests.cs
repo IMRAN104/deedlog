@@ -79,6 +79,38 @@ public sealed class ApiTests : IDisposable
     }
 
     [Theory]
+    [InlineData("document_hash = '0000000000000000000000000000000000000000000000000000000000000000'")]
+    [InlineData("submitted_at = submitted_at + 1")]
+    [InlineData("metadata = '{\"name\":\"other\"}'")]
+    public async Task Editing_an_entry_column_changes_the_rebuilt_root(string edit)
+    {
+        byte[] rootBefore;
+        await using (var app = StartApi())
+        {
+            var http = app.CreateClient();
+            for (var i = 0; i < 3; i++)
+            {
+                await Submit(http, $"deed v{i}");
+            }
+            rootBefore = (await http.GetFromJsonAsync<SignedTreeHead>("/sth", DeedLogJson.Options))!.RootHash;
+        }
+
+        await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(_dataDir, "deedlog.db")}"))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = $"UPDATE leaves SET {edit} WHERE leaf_index = 1";
+            Assert.Equal(1, await command.ExecuteNonQueryAsync());
+        }
+
+        await using var restarted = StartApi();
+        var after = (await restarted.CreateClient().GetFromJsonAsync<SignedTreeHead>("/sth", DeedLogJson.Options))!;
+
+        Assert.Equal(3, after.TreeSize);
+        Assert.NotEqual(rootBefore, after.RootHash);
+    }
+
+    [Theory]
     [InlineData("""{"documentHash":"abc"}""")]
     [InlineData("""{"documentHash":"zz00000000000000000000000000000000000000000000000000000000000000"}""")]
     [InlineData("""{"metadata":{"kind":"deed"}}""")]

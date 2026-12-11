@@ -21,7 +21,20 @@ var store = app.Services.GetRequiredService<ILeafStore>();
 var log = app.Services.GetRequiredService<TransparencyLog>();
 await store.InitializeAsync();
 var stored = await store.LoadAllAsync();
-log.Load(stored.Select(l => l.LeafHash));
+
+// The entry columns are what the tree commits to, so leaf hashes are recomputed from them rather
+// than read back. The stored leaf_hash is only a convenience for reading the table by hand.
+var leafHashes = new List<byte[]>(stored.Count);
+foreach (var leaf in stored)
+{
+    var hash = leaf.Entry.LeafHash();
+    if (!MerkleHash.AreEqual(hash, leaf.LeafHash))
+    {
+        app.Logger.LogWarning("leaf {Index}: stored leaf_hash does not match its entry, using the entry", leaf.Index);
+    }
+    leafHashes.Add(hash);
+}
+log.Load(leafHashes);
 app.Logger.LogInformation(
     "loaded {Count} leaves from {Path}, root {Root}",
     stored.Count, databasePath, Hex.Encode(log.CurrentHead.RootHash));

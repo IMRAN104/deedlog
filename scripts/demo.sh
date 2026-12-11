@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tamper demo: log three documents, verify a receipt, then quietly rewrite one leaf in SQLite
+# Tamper demo: log three documents, verify a receipt, then quietly swap one document hash in SQLite
 # the way someone with database access would, and watch the client catch it.
 #
 # Needs: .NET 8 SDK, curl, jq, sqlite3. Set DOTNET=/path/to/dotnet if dotnet on PATH is not 8.
@@ -75,12 +75,12 @@ step "a client remembers the tree head it has seen"
 curl -sf "$LOG/sth" >"$OUT/old-sth.json"
 deedlog follow --log "$LOG" --key "$OUT/log.pub" --state "$OUT/client-state.json"
 
-step "someone with database access rewrites leaf 1 (the KYC file)"
+step "someone with database access swaps the document hash in leaf 1 (the KYC file)"
 stop_api
-echo "before: $(sqlite3 "$DB" 'SELECT leaf_hash FROM leaves WHERE leaf_index = 1')"
-forged=$(printf 'a different KYC file' | sha256sum | cut -d' ' -f1)
-sqlite3 "$DB" "UPDATE leaves SET leaf_hash = '$forged' WHERE leaf_index = 1"
-echo "after:  $(sqlite3 "$DB" 'SELECT leaf_hash FROM leaves WHERE leaf_index = 1')"
+echo "KYC file for client 2291. NID not checked." >"$OUT/docs/kyc-2291-swapped.txt"
+echo "before: $(sqlite3 "$DB" 'SELECT document_hash FROM leaves WHERE leaf_index = 1')"
+sqlite3 "$DB" "UPDATE leaves SET document_hash = '$(deedlog hash "$OUT/docs/kyc-2291-swapped.txt")' WHERE leaf_index = 1"
+echo "after:  $(sqlite3 "$DB" 'SELECT document_hash FROM leaves WHERE leaf_index = 1')"
 
 step "the log restarts on the edited table and keeps accepting documents"
 start_api
