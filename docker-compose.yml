@@ -1,0 +1,11 @@
+services:
+  api:
+    build: .
+    ports:
+      - "5080:8080"
+    volumes:
+      - deedlog-data:/data
+    restart: unless-stopped
+
+volumes:
+  deedlog-data:
