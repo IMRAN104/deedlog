@@ -1,0 +1,291 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using DeedLog.Core;
+
+namespace DeedLog.Tests;
+
+// Runs the real deedlog binary, so exit codes and unhandled exceptions are seen the way cron sees them.
+public sealed class CliTests : IDisposable
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 1, 9, 30, 0, TimeSpan.Zero);
+
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "deedlog-cli-" + Guid.NewGuid().ToString("N"));
+    private readonly TreeHeadSigner _signer = TreeHeadSigner.Generate();
+    private readonly List<byte[]> _leaves = TestTrees.RandomLeaves(9, 51);
+    private readonly string _keyFile;
+    private readonly string _document;
+    private readonly string _receipt;
+
+    public CliTests()
+    {
+        Directory.CreateDirectory(_dir);
+        _keyFile = Write("log.pub", JsonSerializer.Serialize(new { algorithm = "Ed25519", publicKey = Convert.ToBase64String(_signer.PublicKey) }));
+        _document = Write("deed.txt", "Deed of sale, plot 17");
+
+        var entry = new LogEntry
+        {
+            DocumentHash = SHA256.HashData(Encoding.UTF8.GetBytes("Deed of sale, plot 17")),
+            SubmittedAt = Now.ToUnixTimeMilliseconds(),
+            Metadata = new Dictionary<string, string> { ["kind"] = "deed" },
+        };
+        _leaves[4] = entry.LeafHash();
+        var tree = TestTrees.Build(_leaves);
+        _receipt = Write("receipt.json", JsonSerializer.Serialize(new Receipt
+        {
+            LeafIndex = 4,
+            Entry = entry,
+            InclusionProof = tree.InclusionProof(4, tree.Size),
+            TreeHead = _signer.Sign(tree.Size, tree.RootHash(), Now),
+        }, DeedLogJson.Options));
+    }
+
+    [Fact]
+    public void Verify_passes_for_a_good_receipt_and_the_matching_document()
+    {
+        Assert.Equal(0, Run("verify", _receipt, "--key", _keyFile).Exit);
+        var withDocument = Run("verify", _receipt, "--key", _keyFile, "--document", _document);
+        Assert.Equal(0, withDocument.Exit);
+        Assert.StartsWith("OK: ", withDocument.Out);
+    }
+
+    [Fact]
+    public void Verify_fails_for_an_edited_document()
+    {
+        var edited = Write("edited.txt", "Deed of sale, plot 18");
+
+        var result = Run("verify", _receipt, "--key", _keyFile, "--document", edited);
+
+        Assert.Equal(1, result.Exit);
+        Assert.StartsWith("FAIL: ", result.Out);
+    }
+
+    [Theory]
+    [InlineData("verify", "{receipt}", "--key", "{key}", "--doc", "{document}")]
+    [InlineData("verify", "{receipt}", "--key")]
+    [InlineData("verify", "{receipt}", "--key", "--document", "{document}")]
+    [InlineData("verify", "{receipt}", "extra", "--key", "{key}")]
+    [InlineData("verify", "{receipt}", "-k", "{key}")]
+    [InlineData("verify", "{receipt}")]
+    [InlineData("verify", "missing.json", "--key", "{key}")]
+    [InlineData("hash")]
+    [InlineData("follow", "--log", "not a url", "--key", "{key}", "--state", "s.json")]
+    [InlineData("frobnicate")]
+    [InlineData()]
+    public void Bad_usage_exits_with_2(params string[] args)
+    {
+        var result = Run(args.Select(Fill).ToArray());
+
+        Assert.Equal(2, result.Exit);
+        Assert.DoesNotContain("Unhandled exception", result.Err);
+    }
+
+    [Theory]
+    [InlineData("verify", "--help")]
+    [InlineData("follow", "-h")]
+    [InlineData("--help")]
+    public void Help_exits_with_0(params string[] args) => Assert.Equal(0, Run(args).Exit);
+
+    [Theory]
+    [InlineData("treeHead", null, 1)]
+    [InlineData("entry", null, 1)]
+    [InlineData("inclusionProof", null, 1)]
+    [InlineData("treeHead.rootHash", 123, 2)]
+    [InlineData("entry.metadata.kind", null, 1)]
+    [InlineData("treeHead.timestamp", long.MaxValue, 1)]
+    public void Malformed_receipts_fail_without_crashing(string path, object? value, int exit)
+    {
+        var json = JsonNode.Parse(File.ReadAllText(_receipt))!.AsObject();
+        var parts = path.Split('.');
+        var parent = parts[..^1].Aggregate(json, (node, name) => node[name]!.AsObject());
+        parent[parts[^1]] = value is null ? null : JsonValue.Create(Convert.ToInt64(value));
+        var broken = Write("broken.json", json.ToJsonString());
+
+        var result = Run("verify", broken, "--key", _keyFile);
+
+        Assert.Equal(exit, result.Exit);
+        Assert.DoesNotContain("Unhandled exception", result.Err);
+    }
+
+    [Fact]
+    public void Public_key_must_be_a_string()
+    {
+        var key = Write("bad.pub", """{"publicKey": 123}""");
+
+        Assert.Equal(2, Run("verify", _receipt, "--key", key).Exit);
+    }
+
+    [Fact]
+    public void Hash_prints_the_sha256_of_the_file()
+    {
+        var result = Run("hash", _document);
+
+        Assert.Equal(0, result.Exit);
+        Assert.Equal(Hex.Encode(SHA256.HashData(Encoding.UTF8.GetBytes("Deed of sale, plot 17"))), result.Out.Trim());
+    }
+
+    [Fact]
+    public void Check_consistency_passes_for_an_extension_and_fails_for_a_rewrite()
+    {
+        var tree = TestTrees.Build(_leaves);
+        var old = Write("old.json", Json(_signer.Sign(5, tree.RootHash(5), Now)));
+        var current = Write("new.json", Json(_signer.Sign(9, tree.RootHash(9), Now)));
+        var proof = Write("proof.json", Json(new ConsistencyProof { From = 5, To = 9, Proof = tree.ConsistencyProof(5, 9) }));
+        Assert.Equal(0, Run("check-consistency", old, current, proof, "--key", _keyFile).Exit);
+
+        var rewritten = _leaves.ToList();
+        rewritten[1] = TestTrees.Flip(rewritten[1]);
+        var forged = TestTrees.Build(rewritten);
+        current = Write("new.json", Json(_signer.Sign(9, forged.RootHash(), Now)));
+        proof = Write("proof.json", Json(new ConsistencyProof { From = 5, To = 9, Proof = forged.ConsistencyProof(5, 9) }));
+        Assert.Equal(1, Run("check-consistency", old, current, proof, "--key", _keyFile).Exit);
+    }
+
+    [Fact]
+    public void Follow_moves_forward_only_to_consistent_tree_heads()
+    {
+        var state = Path.Combine(_dir, "client", "state.json");
+        var honest = TestTrees.Build(_leaves);
+        using var server = new StubLog();
+
+        server.Serve(honest, 5, _signer);
+        Assert.Equal(0, Run("follow", "--log", server.Url, "--key", _keyFile, "--state", state).Exit);
+        Assert.Equal(5, ReadHead(state).TreeSize);
+
+        server.Serve(honest, 9, _signer);
+        Assert.Equal(0, Run("follow", "--log", server.Url, "--key", _keyFile, "--state", state).Exit);
+        Assert.Equal(9, ReadHead(state).TreeSize);
+        Assert.Equal(0, Run("follow", "--log", server.Url, "--key", _keyFile, "--state", state).Exit);
+
+        var rewritten = _leaves.Append(MerkleHash.Leaf([7])).ToList();
+        rewritten[2] = TestTrees.Flip(rewritten[2]);
+        server.Serve(TestTrees.Build(rewritten), 10, _signer);
+        Assert.Equal(1, Run("follow", "--log", server.Url, "--key", _keyFile, "--state", state).Exit);
+
+        using var stranger = TreeHeadSigner.Generate();
+        server.Serve(honest, 9, stranger);
+        Assert.Equal(1, Run("follow", "--log", server.Url, "--key", _keyFile, "--state", state).Exit);
+
+        Assert.Equal(honest.RootHash(), ReadHead(state).RootHash);
+    }
+
+    private string Fill(string arg) => arg
+        .Replace("{receipt}", _receipt)
+        .Replace("{key}", _keyFile)
+        .Replace("{document}", _document);
+
+    private string Write(string name, string text)
+    {
+        var path = Path.Combine(_dir, name);
+        File.WriteAllText(path, text);
+        return path;
+    }
+
+    private static string Json<T>(T value) => JsonSerializer.Serialize(value, DeedLogJson.Options);
+
+    private static SignedTreeHead ReadHead(string path) => JsonSerializer.Deserialize<SignedTreeHead>(File.ReadAllText(path), DeedLogJson.Options)!;
+
+    private (int Exit, string Out, string Err) Run(params string[] args)
+    {
+        var host = Environment.ProcessPath is { } p && Path.GetFileNameWithoutExtension(p) == "dotnet"
+            ? p
+            : Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
+        var start = new ProcessStartInfo(host)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            WorkingDirectory = _dir,
+        };
+        start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "deedlog.dll"));
+        foreach (var arg in args)
+        {
+            start.ArgumentList.Add(arg);
+        }
+
+        using var process = Process.Start(start)!;
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        process.WaitForExit();
+        return (process.ExitCode, stdout.Result, stderr.Result);
+    }
+
+    public void Dispose()
+    {
+        _signer.Dispose();
+        Directory.Delete(_dir, recursive: true);
+    }
+
+    // Just enough of the log's HTTP API for follow: /sth and /proof/consistency for a given tree.
+    private sealed class StubLog : IDisposable
+    {
+        private readonly HttpListener _listener = new();
+        private readonly Task _loop;
+        private volatile Func<string, string?> _handler = _ => null;
+
+        public StubLog()
+        {
+            var probe = new TcpListener(IPAddress.Loopback, 0);
+            probe.Start();
+            var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+
+            Url = $"http://127.0.0.1:{port}/";
+            _listener.Prefixes.Add(Url);
+            _listener.Start();
+            _loop = Task.Run(Loop);
+        }
+
+        public string Url { get; }
+
+        public void Serve(MerkleTree tree, long size, TreeHeadSigner signer)
+        {
+            var head = Json(signer.Sign(size, tree.RootHash(size), Now));
+            _handler = url =>
+            {
+                if (url == "/sth")
+                {
+                    return head;
+                }
+                var query = System.Web.HttpUtility.ParseQueryString(new Uri("http://x" + url).Query);
+                var from = long.Parse(query["from"]!);
+                var to = long.Parse(query["to"]!);
+                return Json(new ConsistencyProof { From = from, To = to, Proof = tree.ConsistencyProof(from, to) });
+            };
+        }
+
+        private async Task Loop()
+        {
+            while (_listener.IsListening)
+            {
+                HttpListenerContext context;
+                try
+                {
+                    context = await _listener.GetContextAsync();
+                }
+                catch (Exception) when (!_listener.IsListening)
+                {
+                    return;
+                }
+
+                var body = _handler(context.Request.RawUrl!);
+                context.Response.StatusCode = body is null ? 404 : 200;
+                if (body is not null)
+                {
+                    await context.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(body));
+                }
+                context.Response.Close();
+            }
+        }
+
+        public void Dispose()
+        {
+            _listener.Stop();
+            _loop.Wait(TimeSpan.FromSeconds(5));
+            _listener.Close();
+        }
+    }
+}
