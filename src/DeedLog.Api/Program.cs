@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using DeedLog.Api;
 using DeedLog.Api.Storage;
 using DeedLog.Core;
@@ -50,8 +51,15 @@ app.MapPost("/entries", async (SubmitEntry body, EntryAppender appender, Cancell
         return Results.BadRequest(new { error = problem });
     }
 
-    var receipt = await appender.SubmitAsync(documentHash, body.Metadata ?? new Dictionary<string, string>(), ct);
-    return Results.Ok(receipt);
+    try
+    {
+        var receipt = await appender.SubmitAsync(documentHash, body.Metadata ?? new Dictionary<string, string>(), ct);
+        return Results.Ok(receipt);
+    }
+    catch (ChannelClosedException)
+    {
+        return Results.Problem("the log is not accepting entries right now", statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
 });
 
 app.MapGet("/sth", (TransparencyLog log) => log.CurrentHead);

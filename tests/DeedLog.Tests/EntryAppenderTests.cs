@@ -1,0 +1,123 @@
+using System.Security.Cryptography;
+using System.Text;
+using DeedLog.Api;
+using DeedLog.Api.Storage;
+using DeedLog.Core;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace DeedLog.Tests;
+
+public sealed class EntryAppenderTests : IDisposable
+{
+    private readonly TreeHeadSigner _signer = TreeHeadSigner.Generate();
+    private readonly TransparencyLog _log;
+    private readonly FakeStore _store = new();
+    private readonly FakeLifetime _lifetime = new();
+    private readonly EntryAppender _appender;
+
+    public EntryAppenderTests()
+    {
+        _log = new TransparencyLog(_signer, TimeProvider.System);
+        _log.Load([]);
+        _appender = new EntryAppender(_log, _store, TimeProvider.System, _lifetime, NullLogger<EntryAppender>.Instance);
+    }
+
+    [Fact]
+    public async Task A_storage_failure_leaves_the_tree_alone_and_the_next_batch_reuses_the_index()
+    {
+        await _appender.StartAsync(CancellationToken.None);
+        _store.FailNext = true;
+
+        await Assert.ThrowsAsync<IOException>(() => Submit("first try"));
+        Assert.Equal(0, _log.Size);
+
+        var receipt = await Submit("second try");
+
+        Assert.Equal(0, receipt.LeafIndex);
+        Assert.Equal(1, _log.Size);
+        Assert.Equal([0L], _store.Rows.Select(r => r.Index));
+        Assert.True(LogChecks.VerifyReceipt(receipt, _signer.PublicKey).Ok);
+        Assert.False(_lifetime.Stopped);
+
+        await _appender.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Shutdown_finishes_the_entries_already_queued()
+    {
+        await _appender.StartAsync(CancellationToken.None);
+        _store.Gate = new TaskCompletionSource();
+
+        var submissions = Enumerable.Range(0, 5).Select(i => Submit($"doc {i}")).ToList();
+        await _store.Entered.Task;
+        var stopping = _appender.StopAsync(CancellationToken.None);
+        _store.Gate.SetResult();
+        await stopping;
+
+        var receipts = await Task.WhenAll(submissions);
+        Assert.Equal([0L, 1, 2, 3, 4], receipts.Select(r => r.LeafIndex).Order());
+        Assert.Equal(5, _log.Size);
+        Assert.Equal(5, _store.Rows.Count);
+    }
+
+    private Task<Receipt> Submit(string document) =>
+        _appender.SubmitAsync(
+            SHA256.HashData(Encoding.UTF8.GetBytes(document)),
+            new Dictionary<string, string>(),
+            CancellationToken.None);
+
+    public void Dispose()
+    {
+        _appender.Dispose();
+        _signer.Dispose();
+    }
+
+    private sealed class FakeStore : ILeafStore
+    {
+        public List<StoredLeaf> Rows { get; } = [];
+
+        public bool FailNext { get; set; }
+
+        public TaskCompletionSource? Gate { get; set; }
+
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task InitializeAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task<IReadOnlyList<StoredLeaf>> LoadAllAsync(CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<StoredLeaf>>(Rows.ToList());
+
+        public async Task AppendAsync(IReadOnlyList<StoredLeaf> leaves, CancellationToken ct = default)
+        {
+            Entered.TrySetResult();
+            if (Gate is { } gate)
+            {
+                await gate.Task;
+            }
+            if (FailNext)
+            {
+                FailNext = false;
+                throw new IOException("disk full");
+            }
+            if (leaves.Any(l => Rows.Exists(r => r.Index == l.Index)))
+            {
+                throw new InvalidOperationException("duplicate leaf index");
+            }
+            Rows.AddRange(leaves);
+        }
+    }
+
+    private sealed class FakeLifetime : IHostApplicationLifetime
+    {
+        public bool Stopped { get; private set; }
+
+        public CancellationToken ApplicationStarted => CancellationToken.None;
+
+        public CancellationToken ApplicationStopping => CancellationToken.None;
+
+        public CancellationToken ApplicationStopped => CancellationToken.None;
+
+        public void StopApplication() => Stopped = true;
+    }
+}

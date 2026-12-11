@@ -12,10 +12,10 @@ public sealed class EntryAppender(
     TransparencyLog log,
     ILeafStore store,
     TimeProvider clock,
+    IHostApplicationLifetime lifetime,
     ILogger<EntryAppender> logger) : BackgroundService
 {
-    // Draining whatever is queued into one transaction and one signature is what keeps throughput
-    // sane under load. The cap bounds how long a single batch holds things up.
+    // Cap batch size to bound per-batch commit latency.
     private const int MaxBatch = 256;
 
     private readonly Channel<Pending> _queue = Channel.CreateBounded<Pending>(new BoundedChannelOptions(10_000)
@@ -23,6 +23,9 @@ public sealed class EntryAppender(
         SingleReader = true,
         FullMode = BoundedChannelFullMode.Wait,
     });
+
+    // Set when storage and the in-memory tree no longer agree. From then on nothing is appended.
+    private Exception? _broken;
 
     public async Task<Receipt> SubmitAsync(byte[] documentHash, IReadOnlyDictionary<string, string> metadata, CancellationToken ct)
     {
@@ -36,35 +39,72 @@ public sealed class EntryAppender(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var batch = new List<Pending>(MaxBatch);
         var reader = _queue.Reader;
-
-        while (await reader.WaitToReadAsync(stoppingToken))
+        try
         {
-            batch.Clear();
-            while (batch.Count < MaxBatch && reader.TryRead(out var next))
+            while (await reader.WaitToReadAsync(stoppingToken))
             {
-                batch.Add(next);
+                await AppendNextBatchAsync(reader);
             }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
 
-            try
-            {
-                await AppendBatchAsync(batch, stoppingToken);
-            }
-            catch (Exception e)
-            {
-                // Nothing reached the tree, because storage is written first. Fail the callers and
-                // keep serving; the next batch reuses the same indices.
-                logger.LogError(e, "could not append a batch of {Count} entries", batch.Count);
-                foreach (var pending in batch)
-                {
-                    pending.Done.TrySetException(e);
-                }
-            }
+        // Shutting down: take no new entries, but finish the ones callers are already waiting on.
+        _queue.Writer.TryComplete();
+        while (await reader.WaitToReadAsync(CancellationToken.None))
+        {
+            await AppendNextBatchAsync(reader);
         }
     }
 
-    private async Task AppendBatchAsync(List<Pending> batch, CancellationToken ct)
+    private async Task AppendNextBatchAsync(ChannelReader<Pending> reader)
+    {
+        var batch = new List<Pending>(MaxBatch);
+        while (batch.Count < MaxBatch && reader.TryRead(out var next))
+        {
+            batch.Add(next);
+        }
+
+        if (_broken is not null)
+        {
+            Fail(batch, new InvalidOperationException("the log stopped accepting entries after an earlier failure", _broken));
+            return;
+        }
+
+        List<StoredLeaf> leaves;
+        try
+        {
+            leaves = BuildLeaves(batch);
+            await store.AppendAsync(leaves, CancellationToken.None);
+        }
+        catch (Exception e)
+        {
+            // The transaction rolled back and the tree was not touched, so the next batch can
+            // safely reuse the same indices.
+            logger.LogError(e, "could not store a batch of {Count} entries", batch.Count);
+            Fail(batch, e);
+            return;
+        }
+
+        try
+        {
+            CompleteBatch(batch, leaves);
+        }
+        catch (Exception e)
+        {
+            // The rows are committed but the tree did not take them. Carrying on would hand out
+            // indices that are already in the table, so stop and let a restart rebuild from storage.
+            _broken = e;
+            logger.LogCritical(e, "batch of {Count} entries was stored but not added to the tree, stopping", batch.Count);
+            Fail(batch, e);
+            _queue.Writer.TryComplete();
+            lifetime.StopApplication();
+        }
+    }
+
+    private List<StoredLeaf> BuildLeaves(List<Pending> batch)
     {
         var firstIndex = log.Size;
         var submittedAt = clock.GetUtcNow().ToUnixTimeMilliseconds();
@@ -80,23 +120,40 @@ public sealed class EntryAppender(
             };
             leaves.Add(new StoredLeaf(firstIndex + i, entry, entry.LeafHash()));
         }
+        return leaves;
+    }
 
-        await store.AppendAsync(leaves, ct);
+    private void CompleteBatch(List<Pending> batch, List<StoredLeaf> leaves)
+    {
         var head = log.Append(leaves.Select(l => l.LeafHash).ToList());
 
+        var receipts = new Receipt[batch.Count];
         for (var i = 0; i < batch.Count; i++)
         {
             var (_, proof) = log.InclusionProof(leaves[i].Index, head.TreeSize);
-            batch[i].Done.TrySetResult(new Receipt
+            receipts[i] = new Receipt
             {
                 LeafIndex = leaves[i].Index,
                 Entry = leaves[i].Entry,
                 InclusionProof = proof,
                 TreeHead = head,
-            });
+            };
+        }
+
+        for (var i = 0; i < batch.Count; i++)
+        {
+            batch[i].Done.TrySetResult(receipts[i]);
         }
 
         logger.LogInformation("appended {Count} entries, tree size now {Size}", batch.Count, head.TreeSize);
+    }
+
+    private static void Fail(List<Pending> batch, Exception e)
+    {
+        foreach (var pending in batch)
+        {
+            pending.Done.TrySetException(e);
+        }
     }
 
     private sealed record Pending(
