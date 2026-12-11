@@ -159,10 +159,10 @@ OK: demo-out/docs/kyc-2291.txt matches the receipt; leaf 1 is in the signed tree
 demo finished: the rewrite was caught
 ```
 
-Note what the operator could not do. The new tree head is properly signed with the real key, and
-the log served a consistency proof for it. The proof just does not connect the new root to the root
-the client already had. The last step matters too: the KYC file's old receipt still verifies, so the
-submitter holds signed evidence of what the log said before the edit.
+The new tree head is properly signed with the real key, and the log served a consistency proof for
+it, but the proof does not connect the new root to the root the client saved. The KYC file's old
+receipt still verifies, so the submitter holds a signed head showing what the log contained before
+the edit. Comparing that head with the log's current one is what exposes the rewrite.
 
 The same check by hand, with the files the script fetched by curl:
 
@@ -189,7 +189,7 @@ transaction and one signature, so 10,000 submissions needed 622 signatures. Proo
 inclusion proof for leaf 0 and the consistency proof from size 1, both ceil(log2(tree size)) hashes.
 These are one-machine numbers from a script, not a benchmark.
 
-The test suite (90 tests) runs in about 10 seconds in Release, most of it spent starting the CLI
+The test suite (91 tests) runs in about 10 seconds in Release, most of it spent starting the CLI
 binary for the CLI tests.
 
 ## API
