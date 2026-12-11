@@ -1,0 +1,295 @@
+# DeedLog
+
+A tamper-evident, append-only audit log for legal documents, built on the Certificate Transparency Merkle tree (RFC 6962).
+
+[![CI](https://github.com/imranemon/deedlog/actions/workflows/ci.yml/badge.svg)](https://github.com/imranemon/deedlog/actions/workflows/ci.yml)
+![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
+DeedLog stores document hashes and a little metadata, never the documents. Each submission gets a
+receipt. With that receipt and the log's public key, anyone can check offline that a document
+version was logged at a given time, and any client that remembers an old tree head can check that
+the log never rewrote its history since. None of this depends on trusting the operator's database.
+
+## The problem
+
+At VettifyNG we produced verification reports that lawyers relied on. The question that bothered me
+was simple: if a client disputes a report six months later, how do we prove we did not change it?
+
+We had audit tables, like everyone. But an audit table can be edited by whoever can edit the data,
+and the `updated_at` column changes along with it. "Trust our database" is not much of an answer
+when the database is the thing in dispute. So I built the thing I wished we had.
+
+The wider version of this problem is land. In Bangladesh, forged and back-dated land deeds are a
+long running source of disputes, and they work because records can be changed quietly after the
+fact. A log like this does not stop anyone writing a false deed, but it does make it impossible to
+slip a document in with an earlier date, or swap one out, without the change being visible to
+everyone who kept a receipt.
+
+## How it works
+
+```mermaid
+sequenceDiagram
+    participant S as Submitter
+    participant A as DeedLog API
+    participant W as Append worker
+    participant DB as SQLite (leaves)
+    participant C as Client / auditor
+
+    S->>A: POST /entries {documentHash, metadata}
+    A->>W: queue on a channel
+    W->>DB: insert batch, gap-free indices
+    W->>W: append to Merkle tree, sign tree head (Ed25519)
+    W-->>S: receipt: entry, leaf index, inclusion proof, signed tree head
+    S->>S: deedlog verify receipt.json (offline)
+    C->>A: GET /sth, GET /proof/consistency?from=old&to=new
+    C->>C: accept the new head only if it extends the old one
+```
+
+1. A submitter hashes the document locally (SHA-256) and posts the hash plus a few metadata strings.
+   The document never leaves their machine.
+2. The request goes onto a `System.Threading.Channels` queue. A single writer drains it, gives each
+   entry the next leaf index, stamps the time and writes the batch to SQLite in one transaction.
+3. The writer appends the leaf hashes to an in-memory RFC 6962 Merkle tree and signs a tree head:
+   tree size, root hash and timestamp, signed with the log's Ed25519 key.
+4. Each submitter gets a receipt: the entry, its leaf index, the inclusion proof (O(log n) hashes)
+   and the signed tree head. `deedlog verify` rebuilds the leaf from the entry, walks the proof up
+   to the root and checks the signature. No network needed.
+5. A client that has seen a tree head keeps it. Later it fetches the new head and a consistency
+   proof and accepts the new head only if it is provably the old tree with leaves added at the end.
+   If anyone edits, removes or reorders an old leaf, that proof cannot be produced.
+
+### Hashing
+
+Leaf hash is `SHA256(0x00 || leaf data)`, interior node hash is `SHA256(0x01 || left || right)`.
+The prefixes keep leaves and interior nodes in separate domains. Without them, the 64 bytes of two
+child hashes are also a valid leaf, so someone could present an interior node as if it were a logged
+entry and produce a working inclusion proof for it (a second preimage attack on the tree).
+
+Leaf data is a fixed binary layout: a version byte, the submission time, the 32 byte document hash,
+then the metadata pairs sorted by key, each length prefixed. Sorting means the same metadata always
+hashes the same way whatever order the JSON arrived in. The receipt carries the entry, so the
+verifier rebuilds these bytes itself rather than trusting a leaf hash it was handed.
+
+## Quickstart
+
+Needs the .NET 8 SDK. The demo and load scripts also use `curl`, `jq` and `sqlite3`.
+
+```bash
+git clone https://github.com/imranemon/deedlog.git
+cd deedlog
+dotnet build
+dotnet test
+
+# start the log (data goes in src/DeedLog.Api/data/, the signing key is created on first start)
+dotnet run --project src/DeedLog.Api -- --urls http://127.0.0.1:5080
+```
+
+In another terminal:
+
+```bash
+echo "Share purchase agreement, final" > contract.pdf
+H=$(sha256sum contract.pdf | cut -d' ' -f1)
+
+curl -s -X POST localhost:5080/entries -H 'content-type: application/json' \
+  -d "{\"documentHash\":\"$H\",\"metadata\":{\"kind\":\"contract\",\"matter\":\"M-104\"}}" > receipt.json
+curl -s localhost:5080/public-key > log.pub
+
+dotnet run --project src/DeedLog.Cli -- verify receipt.json --key log.pub --document contract.pdf
+# OK: contract.pdf matches the receipt; leaf 0 is in the signed tree of size 1 (root 9cb056857a79d3c8..., signed 2026-12-11 14:11:24 UTC)
+```
+
+Or with Docker, API only, no other services:
+
+```bash
+docker compose up --build    # listens on localhost:5080, data in the deedlog-data volume
+```
+
+## Demo: catching a rewritten leaf
+
+`scripts/demo.sh` runs the whole story end to end. It submits three documents, verifies a receipt,
+lets a client remember the tree head, then stops the log, edits one leaf hash directly in SQLite,
+restarts the log on the edited table and submits a fourth document. This is the output of a real
+run (keys, hashes and times differ on every run):
+
+```text
+$ scripts/demo.sh
+
+== start the log
+public key: WO6NI8WUx100N17D2fVgc91rJ3iYz2hEbkhGMAsWnOA=
+
+== submit three documents
+leaf 0  deed-plot-17.txt  tree size 1  proof 0 hashes
+leaf 1  kyc-2291.txt  tree size 2  proof 1 hashes
+leaf 2  report-vr-0815.txt  tree size 3  proof 1 hashes
+
+== verify the report's receipt offline, against the file itself
+OK: demo-out/docs/report-vr-0815.txt matches the receipt; leaf 2 is in the signed tree of size 3 (root 4bca76530d36c042..., signed 2026-12-11 14:01:04 UTC)
+
+== an edited report no longer matches its receipt
+FAIL: demo-out/docs/report-vr-0815-edited.txt hashes to ad4fa5e0c1b008578fde31ea1e6aed566a2c044658b224b518f91d2aa24e7731, the receipt is for dbb1582bb402395fd90a1592cc5a4db46d2719fe28c73694a6601f5508299585
+
+== a client remembers the tree head it has seen
+OK: no saved tree head yet, now trusting size 3 and saved it to demo-out/client-state.json
+
+== someone with database access rewrites leaf 1 (the KYC file)
+before: 524599d77eb2326ee27a50abd3342699022625f01399cbf6a97381f4695b92bc
+after:  fd151339014e2076c59deacd2c93a190271d6dc8899dee86e615f1ce62eca1ca
+
+== the log restarts on the edited table and keeps accepting documents
+leaf 3  lease-4b.txt  tree size 4
+old root 4bca76530d36c042689c66a330109fe0e16f1d6ac1db478ca4ca823fee3227b2 at size 3
+new root 38e6c607650219da3abd53f4c906d17dbb66d05287cb82200d8344d612af3437 at size 4
+
+== check the new tree head against the old one
+FAIL: the tree of size 4 is not an extension of the tree of size 3, the log rewrote its history
+FAIL: the tree of size 4 is not an extension of the tree of size 3, the log rewrote its history. Keeping the saved tree head of size 3
+check-consistency exit code: 1, follow exit code: 1
+
+== the old receipt still verifies against the tree head it was signed with
+OK: demo-out/docs/kyc-2291.txt matches the receipt; leaf 1 is in the signed tree of size 2 (root f3e8ce27a7162d37..., signed 2026-12-11 14:01:03 UTC)
+
+demo finished: the rewrite was caught
+```
+
+Note what the operator could not do. The new tree head is properly signed with the real key, and
+the log served a consistency proof for it. The proof just does not connect the new root to the root
+the client already had. The last step matters too: the KYC file's old receipt still verifies, so the
+submitter holds signed evidence of what the log said before the edit.
+
+The same check by hand, with the files the script fetched by curl:
+
+```bash
+dotnet run --project src/DeedLog.Cli -- check-consistency \
+  demo-out/old-sth.json demo-out/new-sth.json demo-out/proof.json --key demo-out/log.pub
+```
+
+### Load
+
+`scripts/load.sh` starts a fresh log and sends N submissions from one `curl --parallel` process
+with 32 requests in flight, then checks the leaves table and samples receipts with the CLI. On my
+machine (4 cores, Linux, Release build, SQLite in WAL mode on local disk):
+
+| Submissions | Wall time | Throughput | Indices | Tree heads signed | Proof size |
+|---|---|---|---|---|---|
+| 2,000 | 5.20 s | 384/s | 0..1999, no gaps | 133 | 11 hashes |
+| 2,000 | 5.79 s | 346/s | 0..1999, no gaps | 136 | 11 hashes |
+| 10,000 | 25.17 s | 397/s | 0..9999, no gaps | 622 | 14 hashes |
+
+The tree head count shows the batching: under load the writer drains whatever is queued into one
+transaction and one signature, so 10,000 submissions needed 622 signatures, not 10,000. Proof size
+is the inclusion proof for leaf 0 and the consistency proof from size 1, both log2 of the tree size.
+These are one-machine numbers from a script, not a benchmark.
+
+The test suite (45 tests) runs in about 3 seconds in Release.
+
+## API
+
+| Method | Path | What it does |
+|---|---|---|
+| `POST` | `/entries` | Body `{"documentHash": "<64 hex>", "metadata": {"key": "value"}}`. Returns the receipt. |
+| `GET` | `/sth` | Current signed tree head. |
+| `GET` | `/public-key` | The log's Ed25519 public key, base64. |
+| `GET` | `/proof/inclusion?index=&size=` | Inclusion proof for a leaf in the tree of that size. `size` defaults to the current size. |
+| `GET` | `/proof/consistency?from=&to=` | Consistency proof between two sizes. `to` defaults to the current size. |
+
+Metadata is limited to 16 entries, keys up to 64 characters, values up to 1024. Hashes are lowercase
+hex everywhere so they can be compared with `sha256sum` output by eye.
+
+## CLI
+
+```text
+deedlog verify <receipt.json> --key <public-key> [--document <file>]
+deedlog check-consistency <old-sth.json> <new-sth.json> <proof.json> --key <public-key>
+deedlog follow --log <url> --key <public-key> --state <last-sth.json>
+deedlog hash <file>
+```
+
+`follow` is the client loop run once: on first use it saves the log's tree head, and after that it
+only replaces the saved head with one the log can prove extends it. Exit codes are 0 for verified,
+1 for a failed check and 2 for bad input, so it can run from cron.
+
+## Project layout
+
+```text
+src/DeedLog.Core   tree, proofs, tree head signing, entries and receipts. No ASP.NET, no storage.
+src/DeedLog.Api    minimal API, the single writer, SQLite storage
+src/DeedLog.Cli    deedlog verify / check-consistency / follow / hash
+tests/DeedLog.Tests
+scripts/demo.sh    the tamper demo above
+scripts/load.sh    the load numbers above
+```
+
+## Testing
+
+The tree is checked against a naive oracle: a line by line transcription of the RFC 6962 definitions
+that rehashes everything from the raw leaves. With fixed seeds, the tests:
+
+- compare the root at every size from 0 to 300, including historical roots after the tree has grown
+- verify every inclusion proof for every leaf in every tree size up to 300, and compare proofs with
+  the RFC's `PATH` definition
+- compare every consistency proof for every `(m, n)` pair up to 64 with the RFC's `PROOF`
+  definition, and verify 3,000 random pairs up to 300
+- check that flipped bits in leaves, roots or proof elements, wrong indices, and proofs with a hash
+  added or removed are all rejected
+- rebuild trees with one old leaf rewritten and check the consistency proof from the forged tree
+  fails against the honest old root
+- check tree head signatures fail on any changed field or a different key
+
+The CT reference tree (the eight leaf tree from the CT C++ and Go test suites) is also included:
+all eight roots and a handful of inclusion and consistency proofs, which match. RFC 6962 itself
+prints no vectors. The API tests send 300 parallel submissions through the real append path and
+check the indices come out as exactly 0..299 with every receipt valid.
+
+## Design decisions and trade-offs
+
+- **Generation follows RFC 6962, verification follows RFC 9162.** RFC 6962 sections 2.1.1 and 2.1.2
+  define how to build proofs but not how to check them. RFC 9162 gives iterative verification
+  algorithms for the same proofs, and those are what the CLI uses. The awkward cases are
+  non-power-of-two sizes, where the right edge of the tree has nodes with no sibling.
+- **The whole tree lives in memory.** Every complete subtree hash is cached as the tree grows, so
+  any proof is O(log n) hash lookups and appends are amortised O(1). It is rebuilt from the leaves
+  table at startup. That is about two 32 byte hashes per leaf plus .NET object overhead, which is
+  fine for one firm's documents. Much past that you would move to tiled storage.
+- **One writer, batched.** Indices come from a single loop reading a channel, which is the simplest
+  way to make them gap free under concurrent writes. Storage is written before the tree, so a failed
+  insert leaves both unchanged. Batching gives one transaction and one signature per batch.
+- **SQLite, hand-written SQL.** One table, five columns, and the queries are easier to read than EF
+  would make them. SQLite is enough for a demo and a single node; the log's integrity does not
+  depend on the database anyway. For production I would swap in Postgres behind the same
+  `ILeafStore` interface for backups, replication and access control, not for correctness.
+- **Tree heads are not persisted.** The log signs a fresh one at startup. Clients keep the heads
+  they care about, and those are what count as evidence.
+- **Ed25519 via NSec.** Small keys and signatures, deterministic signing, and NSec has a clean API
+  over libsodium. The signed bytes start with a fixed context string so a tree head signature cannot
+  be reused as a signature over anything else.
+- **The key is a file next to the database.** Fine for a demo. In practice it belongs in a KMS or
+  HSM, because the key is the operator's identity.
+
+### Cut from v1, planned for v2
+
+- **Witnesses and gossip.** Independent parties who co-sign tree heads after checking consistency.
+- **Tiled storage** (as in Sigsum and the newer CT logs) instead of an in-memory tree.
+- **Key rotation.** One key for the life of the log right now.
+- **A UI.** Everything is curl and the CLI.
+- **Storing documents.** Deliberately out of scope. The log proves a hash existed, keeping the
+  document is the submitter's job, and not holding contracts or KYC files is a feature.
+
+## Limitations
+
+- **A single operator can still show different trees to different clients.** This is the honest
+  weak point. Consistency proofs stop the log changing history for a client that keeps checking, but
+  nothing stops it giving client A one tree and client B another, as long as it keeps each story
+  straight. Witnesses comparing tree heads (gossip) are the fix, and v1 does not have them.
+- The timestamp is the log's own clock. It proves the log had the hash no later than the signed
+  tree head time, not when the document was written.
+- A client that never saved a tree head cannot detect a rewrite that happened before it first
+  looked. Receipts protect what was logged after you started keeping them.
+- If the signing key leaks, whoever holds it can sign forged tree heads. Clients with older heads
+  still catch inconsistent ones, but new clients cannot tell.
+- If the operator loses or rewrites the database, the log cannot recover. DeedLog makes that
+  visible; it does not prevent it.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
