@@ -1,0 +1,138 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using DeedLog.Core;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+
+namespace DeedLog.Tests;
+
+public sealed class ApiTests : IDisposable
+{
+    private readonly string _dataDir = Path.Combine(Path.GetTempPath(), "deedlog-tests-" + Guid.NewGuid().ToString("N"));
+
+    [Fact]
+    public async Task Parallel_submissions_get_gap_free_indices_and_valid_receipts()
+    {
+        await using var app = StartApi();
+        var http = app.CreateClient();
+        var key = await PublicKey(http);
+
+        const int count = 300;
+        var receipts = await Task.WhenAll(Enumerable.Range(0, count).Select(i => Submit(http, $"document {i}")));
+
+        Assert.Equal(Enumerable.Range(0, count).Select(i => (long)i), receipts.Select(r => r.LeafIndex).Order());
+        Assert.All(receipts, r => Assert.True(LogChecks.VerifyReceipt(r, key).Ok));
+
+        var head = await http.GetFromJsonAsync<SignedTreeHead>("/sth", DeedLogJson.Options);
+        Assert.Equal(count, head!.TreeSize);
+
+        // Every receipt's tree head has to be an ancestor of the final one.
+        foreach (var size in receipts.Select(r => r.TreeHead.TreeSize).Distinct())
+        {
+            var old = receipts.First(r => r.TreeHead.TreeSize == size).TreeHead;
+            var proof = await http.GetFromJsonAsync<ConsistencyProof>(
+                $"/proof/consistency?from={size}&to={count}", DeedLogJson.Options);
+            Assert.True(LogChecks.VerifyExtension(old, head, proof, key).Ok);
+        }
+    }
+
+    [Fact]
+    public async Task Inclusion_endpoint_proves_against_the_current_tree_head()
+    {
+        await using var app = StartApi();
+        var http = app.CreateClient();
+        var first = await Submit(http, "kyc file");
+        for (var i = 0; i < 9; i++)
+        {
+            await Submit(http, $"filler {i}");
+        }
+
+        var head = (await http.GetFromJsonAsync<SignedTreeHead>("/sth", DeedLogJson.Options))!;
+        using var json = JsonDocument.Parse(await http.GetStringAsync($"/proof/inclusion?index=0&size={head.TreeSize}"));
+        var proof = json.RootElement.GetProperty("proof").EnumerateArray().Select(p => Hex.Decode(p.GetString()!)).ToList();
+
+        Assert.True(ProofVerifier.VerifyInclusion(0, head.TreeSize, first.Entry.LeafHash(), proof, head.RootHash));
+    }
+
+    [Fact]
+    public async Task Tree_is_rebuilt_from_storage_after_a_restart()
+    {
+        byte[] rootBefore;
+        await using (var app = StartApi())
+        {
+            var http = app.CreateClient();
+            for (var i = 0; i < 5; i++)
+            {
+                await Submit(http, $"contract v{i}");
+            }
+            rootBefore = (await http.GetFromJsonAsync<SignedTreeHead>("/sth", DeedLogJson.Options))!.RootHash;
+        }
+
+        await using var restarted = StartApi();
+        var after = (await restarted.CreateClient().GetFromJsonAsync<SignedTreeHead>("/sth", DeedLogJson.Options))!;
+
+        Assert.Equal(5, after.TreeSize);
+        Assert.Equal(rootBefore, after.RootHash);
+    }
+
+    [Theory]
+    [InlineData("""{"documentHash":"abc"}""")]
+    [InlineData("""{"documentHash":"zz00000000000000000000000000000000000000000000000000000000000000"}""")]
+    [InlineData("""{"metadata":{"kind":"deed"}}""")]
+    [InlineData("""{"documentHash":"5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03","metadata":{"":"x"}}""")]
+    public async Task Bad_submissions_are_refused(string body)
+    {
+        await using var app = StartApi();
+        var response = await app.CreateClient().PostAsync("/entries", new StringContent(body, Encoding.UTF8, "application/json"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("/proof/inclusion?index=1&size=1")]
+    [InlineData("/proof/inclusion?index=0&size=2")]
+    [InlineData("/proof/inclusion?index=-1")]
+    [InlineData("/proof/consistency?from=2&to=1")]
+    [InlineData("/proof/consistency?from=0&to=5")]
+    public async Task Proof_requests_outside_the_tree_are_refused(string url)
+    {
+        await using var app = StartApi();
+        var http = app.CreateClient();
+        await Submit(http, "only one");
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await http.GetAsync(url)).StatusCode);
+    }
+
+    private WebApplicationFactory<Program> StartApi() =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
+        {
+            b.UseSetting("DeedLog:DatabasePath", Path.Combine(_dataDir, "deedlog.db"));
+            b.UseSetting("DeedLog:KeyPath", Path.Combine(_dataDir, "log.key"));
+        });
+
+    private static async Task<Receipt> Submit(HttpClient http, string document)
+    {
+        var hash = Hex.Encode(SHA256.HashData(Encoding.UTF8.GetBytes(document)));
+        var response = await http.PostAsJsonAsync("/entries", new { documentHash = hash, metadata = new { name = document } });
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<Receipt>(DeedLogJson.Options))!;
+    }
+
+    private static async Task<byte[]> PublicKey(HttpClient http)
+    {
+        using var json = JsonDocument.Parse(await http.GetStringAsync("/public-key"));
+        return Convert.FromBase64String(json.RootElement.GetProperty("publicKey").GetString()!);
+    }
+
+    public void Dispose()
+    {
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        if (Directory.Exists(_dataDir))
+        {
+            Directory.Delete(_dataDir, recursive: true);
+        }
+    }
+}
