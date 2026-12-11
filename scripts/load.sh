@@ -8,7 +8,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 DOTNET=${DOTNET:-dotnet}
-PORT=${PORT:-5081}
+PORT=${PORT:-5091}
 N=${N:-2000}
 C=${C:-32}
 LOG=http://127.0.0.1:$PORT
@@ -19,14 +19,26 @@ DB=$OUT/deedlog.db
 rm -rf "$OUT"
 mkdir -p "$OUT/receipts"
 
+if curl -s -o /dev/null "$LOG/sth" 2>/dev/null; then
+  echo "something already answers on $LOG, stop it or set PORT" >&2
+  exit 2
+fi
 DeedLog__DatabasePath=$DB DeedLog__KeyPath=$OUT/log.key ASPNETCORE_URLS=$LOG Logging__LogLevel__Default=Warning \
   "$DOTNET" src/DeedLog.Api/bin/Release/net8.0/DeedLog.Api.dll >"$OUT/api.log" 2>&1 &
 api_pid=$!
 trap 'kill $api_pid 2>/dev/null || true' EXIT
 up=0
-for _ in $(seq 1 50); do curl -sf "$LOG/sth" >/dev/null 2>&1 && { up=1; break; }; sleep 0.2; done
+for _ in $(seq 1 50); do
+  kill -0 "$api_pid" 2>/dev/null || break
+  size=$(curl -sf "$LOG/sth" 2>/dev/null | jq -e .treeSize) && { up=1; break; }
+  sleep 0.2
+done
 if [[ $up -ne 1 ]]; then
   echo "api did not come up, see $OUT/api.log" >&2
+  exit 2
+fi
+if [[ $size -ne 0 ]]; then
+  echo "the log on $LOG has tree size $size, expected a fresh one" >&2
   exit 2
 fi
 curl -sf "$LOG/public-key" >"$OUT/log.pub"

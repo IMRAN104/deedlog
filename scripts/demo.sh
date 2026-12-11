@@ -7,7 +7,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 DOTNET=${DOTNET:-dotnet}
-PORT=${PORT:-5080}
+# Not the quickstart's 5080, so a log left running from the quickstart cannot take the demo's submissions.
+PORT=${PORT:-5090}
 LOG=http://127.0.0.1:$PORT
 OUT=demo-out
 DB=$OUT/data/deedlog.db
@@ -16,12 +17,25 @@ step() { printf '\n== %s\n' "$*"; }
 deedlog() { "$DOTNET" src/DeedLog.Cli/bin/Release/net8.0/deedlog.dll "$@"; }
 
 api_pid=""
-start_api() {
+start_api() { # expected tree size once up
+  if curl -s -o /dev/null "$LOG/sth" 2>/dev/null; then
+    echo "something already answers on $LOG, stop it or set PORT" >&2
+    exit 2
+  fi
   DeedLog__DatabasePath=$DB DeedLog__KeyPath=$OUT/data/log.key ASPNETCORE_URLS=$LOG \
     "$DOTNET" src/DeedLog.Api/bin/Release/net8.0/DeedLog.Api.dll >>"$OUT/api.log" 2>&1 &
   api_pid=$!
+  local size
   for _ in $(seq 1 50); do
-    curl -sf "$LOG/sth" >/dev/null 2>&1 && return 0
+    if ! kill -0 "$api_pid" 2>/dev/null; then
+      echo "api exited, see $OUT/api.log" >&2
+      exit 2
+    fi
+    if size=$(curl -sf "$LOG/sth" 2>/dev/null | jq -e .treeSize); then
+      [[ $size -eq $1 ]] && return 0
+      echo "the log on $LOG has tree size $size, expected $1" >&2
+      exit 2
+    fi
     sleep 0.2
   done
   echo "api did not come up, see $OUT/api.log" >&2
@@ -49,7 +63,7 @@ rm -rf "$OUT"
 mkdir -p "$OUT/docs" "$OUT/receipts"
 
 step "start the log"
-start_api
+start_api 0
 curl -sf "$LOG/public-key" >"$OUT/log.pub"
 echo "public key: $(jq -r .publicKey "$OUT/log.pub")"
 
@@ -83,7 +97,7 @@ sqlite3 "$DB" "UPDATE leaves SET document_hash = '$(deedlog hash "$OUT/docs/kyc-
 echo "after:  $(sqlite3 "$DB" 'SELECT document_hash FROM leaves WHERE leaf_index = 1')"
 
 step "the log restarts on the edited table and keeps accepting documents"
-start_api
+start_api 3
 echo "Lease agreement, Gulshan flat 4B, 2 years." >"$OUT/docs/lease-4b.txt"
 submit "$OUT/docs/lease-4b.txt" lease | jq -r '"leaf \(.leafIndex)  \(.entry.metadata.name)  tree size \(.treeHead.treeSize)"'
 curl -sf "$LOG/sth" >"$OUT/new-sth.json"
