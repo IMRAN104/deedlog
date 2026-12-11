@@ -89,6 +89,30 @@ internal static class Files
         File.Move(temp, full, overwrite: true);
     }
 
+    // An exclusive handle on a side file. The state file itself is replaced by a rename, so a lock
+    // on it would not cover the next run's read.
+    public static async Task<FileStream> LockAsync(string path, TimeSpan timeout)
+    {
+        var full = Path.GetFullPath(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        var deadline = DateTime.UtcNow + timeout;
+        while (true)
+        {
+            try
+            {
+                return new FileStream(full, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException) when (DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(100);
+            }
+            catch (IOException)
+            {
+                throw new IOException($"{full} is still held by another run after {timeout.TotalSeconds:0} seconds");
+            }
+        }
+    }
+
     public static byte[] Sha256(string path)
     {
         using var stream = File.OpenRead(path);

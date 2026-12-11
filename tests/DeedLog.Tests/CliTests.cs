@@ -173,6 +173,26 @@ public sealed class CliTests : IDisposable
         Assert.Equal(honest.RootHash(), ReadHead(state).RootHash);
     }
 
+    [Fact]
+    public async Task Follow_waits_for_another_run_holding_the_state_lock()
+    {
+        var state = Path.Combine(_dir, "state.json");
+        using var server = new StubLog();
+        server.Serve(TestTrees.Build(_leaves), 5, _signer);
+
+        Task<(int Exit, string Out, string Err)> run;
+        using (new FileStream(state + ".lock", FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+        {
+            run = Task.Run(() => Run("follow", "--log", server.Url, "--key", _keyFile, "--state", state));
+            await Task.Delay(TimeSpan.FromSeconds(1.5));
+            Assert.False(run.IsCompleted);
+            Assert.False(File.Exists(state));
+        }
+
+        Assert.Equal(0, (await run).Exit);
+        Assert.Equal(5, ReadHead(state).TreeSize);
+    }
+
     private string Fill(string arg) => arg
         .Replace("{receipt}", _receipt)
         .Replace("{key}", _keyFile)

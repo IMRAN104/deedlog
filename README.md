@@ -213,7 +213,9 @@ deedlog hash <file>
 
 `follow` is the client loop run once: on first use it saves the log's tree head, and after that it
 only replaces the saved head with one the log can prove extends it. Exit codes are 0 for verified,
-1 for a failed check and 2 for bad input, so it can run from cron. Unknown options and extra
+1 for a failed check and 2 for bad input, so it can run from cron. Runs that overlap take turns on
+a lock file next to the state file (`<last-sth.json>.lock`), so a slow run cannot save an older head
+over a newer one. Unknown options and extra
 arguments are errors (exit 2), so a typo such as `--doc` cannot turn a document check into a pass.
 
 ## Project layout
