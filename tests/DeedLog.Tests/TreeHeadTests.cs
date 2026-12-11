@@ -33,6 +33,28 @@ public class TreeHeadTests
     }
 
     [Fact]
+    public void Empty_tree_heads_must_carry_the_empty_root()
+    {
+        using var signer = TreeHeadSigner.Generate();
+
+        Assert.True(signer.Sign(0, MerkleHash.Empty(), Now).HasValidSignature(signer.PublicKey));
+        Assert.False(signer.Sign(0, MerkleHash.Leaf([1]), Now).HasValidSignature(signer.PublicKey));
+        Assert.Throws<ArgumentOutOfRangeException>(() => signer.Sign(-1, MerkleHash.Empty(), Now));
+    }
+
+    [Fact]
+    public void Signed_head_keeps_its_own_copy_of_the_root()
+    {
+        using var signer = TreeHeadSigner.Generate();
+        var root = MerkleHash.Leaf([4]);
+        var head = signer.Sign(1, root, Now);
+
+        root[0] ^= 0xff;
+
+        Assert.True(head.HasValidSignature(signer.PublicKey));
+    }
+
+    [Fact]
     public void Exported_key_signs_the_same_way_after_reload()
     {
         using var signer = TreeHeadSigner.Generate();

@@ -74,13 +74,16 @@ public static class ProofVerifier
         {
             return false;
         }
+        // Every tree extends the empty one, but only if the old root really is the empty root.
+        if (oldSize == 0)
+        {
+            return proof.Count == 0
+                && MerkleHash.AreEqual(oldRoot, MerkleHash.Empty())
+                && (newSize != 0 || MerkleHash.AreEqual(newRoot, oldRoot));
+        }
         if (oldSize == newSize)
         {
             return proof.Count == 0 && MerkleHash.AreEqual(oldRoot, newRoot);
-        }
-        if (oldSize == 0)
-        {
-            return proof.Count == 0 && MerkleHash.AreEqual(oldRoot, MerkleHash.Empty());
         }
         if (proof.Count == 0 || proof.Any(p => p.Length != MerkleHash.Size))
         {

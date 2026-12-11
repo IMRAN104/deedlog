@@ -252,4 +252,35 @@ public class MerkleTreeTests
         Assert.False(ProofVerifier.VerifyConsistency(4, 10, tree.RootHash(4), root, []));
         Assert.False(ProofVerifier.VerifyConsistency(10, 4, root, tree.RootHash(4), []));
     }
+
+    [Fact]
+    public void Empty_tree_consistency_needs_the_real_empty_root()
+    {
+        var empty = MerkleHash.Empty();
+        var bogus = MerkleHash.Leaf([1]);
+        var root = TestTrees.Build(TestTrees.RandomLeaves(5, 36)).RootHash();
+
+        Assert.True(ProofVerifier.VerifyConsistency(0, 0, empty, empty, []));
+        Assert.False(ProofVerifier.VerifyConsistency(0, 0, bogus, bogus, []));
+        Assert.False(ProofVerifier.VerifyConsistency(0, 0, empty, bogus, []));
+        Assert.False(ProofVerifier.VerifyConsistency(0, 5, bogus, root, []));
+    }
+
+    [Fact]
+    public void Returned_hashes_are_copies_of_the_tree_state()
+    {
+        var leaves = TestTrees.RandomLeaves(8, 37);
+        var tree = TestTrees.Build(leaves);
+        var root = tree.RootHash();
+
+        tree.RootHash()[0] ^= 0xff;
+        tree.RootHash(4)[0] ^= 0xff;
+        foreach (var hash in tree.InclusionProof(3, 8).Concat(tree.ConsistencyProof(3, 8)))
+        {
+            hash[0] ^= 0xff;
+        }
+
+        Assert.Equal(root, tree.RootHash());
+        Assert.Equal(NaiveMerkle.Root(leaves.Take(4).ToList()), tree.RootHash(4));
+    }
 }

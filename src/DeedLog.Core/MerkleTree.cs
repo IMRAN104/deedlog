@@ -145,12 +145,13 @@ public sealed class MerkleTree
 
     // MTH(D[start:start + count]). Every range the RFC recursion produces starts on a multiple of the
     // next power of two at or above its count, so its left part is always a cached perfect subtree.
+    // Cached hashes are copied on the way out so callers can't change the tree through them.
     private byte[] SubtreeHash(long start, long count)
     {
         if (BitOperations.IsPow2(count))
         {
             var level = BitOperations.Log2((ulong)count);
-            return _levels[level][(int)(start >> level)];
+            return (byte[])_levels[level][(int)(start >> level)].Clone();
         }
 
         var k = LargestPowerOfTwoBelow(count);

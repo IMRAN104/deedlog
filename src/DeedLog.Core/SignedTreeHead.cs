@@ -47,6 +47,10 @@ public sealed record SignedTreeHead
         {
             return false;
         }
+        if (TreeSize == 0 && !MerkleHash.AreEqual(RootHash, MerkleHash.Empty()))
+        {
+            return false;
+        }
         if (!PublicKey.TryImport(TreeHeadSigner.Algorithm, publicKey, KeyBlobFormat.RawPublicKey, out var key) || key is null)
         {
             return false;
@@ -82,13 +86,14 @@ public sealed class TreeHeadSigner : IDisposable
 
     public byte[] ExportPrivateKey() => _key.Export(KeyBlobFormat.RawPrivateKey);
 
-    public SignedTreeHead Sign(long treeSize, byte[] rootHash, DateTimeOffset at)
+    public SignedTreeHead Sign(long treeSize, ReadOnlySpan<byte> rootHash, DateTimeOffset at)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(treeSize);
         var timestamp = at.ToUnixTimeMilliseconds();
         return new SignedTreeHead
         {
             TreeSize = treeSize,
-            RootHash = rootHash,
+            RootHash = rootHash.ToArray(),
             Timestamp = timestamp,
             Signature = Algorithm.Sign(_key, SignedTreeHead.BytesToSign(treeSize, rootHash, timestamp)),
         };
