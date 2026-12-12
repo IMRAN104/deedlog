@@ -90,7 +90,7 @@ cd deedlog
 dotnet build
 dotnet test
 
-# start the log (data goes in ./data/, the signing key is created on first start)
+# start the log (data goes in src/DeedLog.Api/data/, the signing key is created on first start)
 dotnet run --project src/DeedLog.Api -- --urls http://127.0.0.1:5080
 ```
 
@@ -195,7 +195,7 @@ batch into one transaction and one signature, so 10,000 submissions needed 622 s
 is the inclusion proof for leaf 0 and the consistency proof from size 1, both ceil(log2(tree size))
 hashes. These are one-machine numbers from a script, not a benchmark.
 
-The test suite (117 test cases across 70 test methods, counted via `dotnet test --list-tests` with
+The test suite (124 test cases across 71 test methods, counted via `dotnet test --list-tests` with
 expanded xUnit theories) runs in about 10 to 15 seconds in Release, most of it spent starting the
 CLI binary for the CLI tests.
 
