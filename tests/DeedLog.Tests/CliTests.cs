@@ -73,7 +73,9 @@ public sealed class CliTests : IDisposable
     [InlineData("verify", "{receipt}")]
     [InlineData("verify", "missing.json", "--key", "{key}")]
     [InlineData("hash")]
+    [InlineData("hash", "")]
     [InlineData("follow", "--log", "not a url", "--key", "{key}", "--state", "s.json")]
+    [InlineData("follow", "--log", "ftp://127.0.0.1:5080", "--key", "{key}", "--state", "s.json")]
     [InlineData("frobnicate")]
     [InlineData()]
     public void Bad_usage_exits_with_2(params string[] args)

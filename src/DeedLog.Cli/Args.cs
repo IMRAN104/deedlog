@@ -83,7 +83,11 @@ internal static class Files
     public static void WriteJson<T>(string path, T value)
     {
         var full = Path.GetFullPath(path);
-        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        var directory = Path.GetDirectoryName(full);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
         var temp = full + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(value, DeedLogJson.Options) + "\n");
         File.Move(temp, full, overwrite: true);
@@ -94,7 +98,11 @@ internal static class Files
     public static async Task<FileStream> LockAsync(string path, TimeSpan timeout)
     {
         var full = Path.GetFullPath(path);
-        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        var directory = Path.GetDirectoryName(full);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
         var deadline = DateTime.UtcNow + timeout;
         while (true)
         {

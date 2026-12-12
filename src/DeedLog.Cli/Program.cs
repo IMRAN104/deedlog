@@ -45,7 +45,7 @@ catch (UsageException e)
     Console.Error.WriteLine(Usage);
     return 2;
 }
-catch (Exception e) when (e is IOException or JsonException or FormatException or HttpRequestException or UnauthorizedAccessException or TaskCanceledException)
+catch (Exception e) when (e is IOException or JsonException or FormatException or HttpRequestException or UnauthorizedAccessException or TaskCanceledException or ArgumentException)
 {
     Console.Error.WriteLine($"error: {e.Message}");
     return 2;
@@ -89,6 +89,10 @@ static int CheckConsistency(Args a)
 static async Task<int> Follow(Args a)
 {
     var baseUrl = new Uri(a.Required("log").TrimEnd('/') + "/");
+    if (baseUrl.Scheme is not ("http" or "https"))
+    {
+        throw new UsageException("--log must be an http or https URL");
+    }
     var key = Files.ReadPublicKey(a.Required("key"));
     var statePath = a.Required("state");
 
