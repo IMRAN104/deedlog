@@ -16,5 +16,6 @@ jobs:
       - run: dotnet format --verify-no-changes --no-restore
       - run: dotnet build --no-restore -c Release
       - run: dotnet test --no-build -c Release --logger "console;verbosity=normal"
-      - run: sudo apt-get install -y sqlite3
+      - run: sudo apt-get update && sudo apt-get install -y sqlite3
       - run: scripts/demo.sh
+      - run: docker build .
