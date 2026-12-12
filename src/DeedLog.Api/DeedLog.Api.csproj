@@ -8,4 +8,8 @@
     <ProjectReference Include="..\DeedLog.Core\DeedLog.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="DeedLog.Tests" />
+  </ItemGroup>
+
 </Project>

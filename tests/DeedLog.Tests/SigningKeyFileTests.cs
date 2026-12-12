@@ -103,6 +103,63 @@ public sealed class SigningKeyFileTests : IDisposable
             $"expected IOException or UnauthorizedAccessException, got {error.GetType().Name}");
     }
 
+    [UnixOnlyFact]
+    public void LoadOrCreate_fails_closed_when_link_fails_with_non_eexist_error()
+    {
+        var keyPath = Path.Combine(_dir, "log.key");
+
+        var error = Assert.Throws<IOException>(() =>
+            SigningKeyFile.LoadOrCreate(keyPath, NullLogger.Instance, (string _, string _, out int errno, out string message) =>
+            {
+                errno = 95;
+                message = "Operation not supported";
+                return -1;
+            }));
+
+        Assert.Contains("errno 95", error.Message);
+        Assert.False(File.Exists(keyPath));
+        Assert.Empty(Directory.GetFiles(_dir));
+    }
+
+    [UnixOnlyFact]
+    [UnsupportedOSPlatform("windows")]
+    public void LoadOrCreate_loads_winner_when_link_fails_with_eexist()
+    {
+        var keyPath = Path.Combine(_dir, "log.key");
+        using var winner = TreeHeadSigner.Generate();
+
+        using var loaded = SigningKeyFile.LoadOrCreate(keyPath, NullLogger.Instance, (string _, string newPath, out int errno, out string message) =>
+        {
+            File.WriteAllText(newPath, Convert.ToBase64String(winner.ExportPrivateKey()) + "\n");
+            File.SetUnixFileMode(newPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            errno = 17;
+            message = "File exists";
+            return -1;
+        });
+
+        Assert.Equal(winner.PublicKey, loaded.PublicKey);
+        Assert.Equal(winner.ExportPrivateKey(), loaded.ExportPrivateKey());
+        Assert.Single(Directory.GetFiles(_dir));
+    }
+
+    [UnixOnlyFact]
+    public void LoadOrCreate_throws_when_link_hits_eexist_directory()
+    {
+        var keyPath = Path.Combine(_dir, "log.key");
+
+        var error = Assert.Throws<IOException>(() =>
+            SigningKeyFile.LoadOrCreate(keyPath, NullLogger.Instance, (string _, string newPath, out int errno, out string message) =>
+            {
+                Directory.CreateDirectory(newPath);
+                errno = 17;
+                message = "File exists";
+                return -1;
+            }));
+
+        Assert.Contains("is a directory", error.Message);
+        Assert.Empty(Directory.GetFiles(_dir));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_dir))

@@ -6,13 +6,19 @@ namespace DeedLog.Api;
 
 public static class SigningKeyFile
 {
+    private const int EExist = 17;
     private const UnixFileMode OwnerReadWrite = UnixFileMode.UserRead | UnixFileMode.UserWrite;
     private const UnixFileMode GroupOrOther =
         UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute |
         UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
 
+    internal delegate int UnixLinkDelegate(string oldPath, string newPath, out int errno, out string errorMessage);
+
     /// <summary>Loads the Ed25519 key from disk, or creates one on first start.</summary>
-    public static TreeHeadSigner LoadOrCreate(string path, ILogger logger)
+    public static TreeHeadSigner LoadOrCreate(string path, ILogger logger) =>
+        LoadOrCreate(path, logger, UnixLink);
+
+    internal static TreeHeadSigner LoadOrCreate(string path, ILogger logger, UnixLinkDelegate unixLink)
     {
         if (File.Exists(path))
         {
@@ -46,7 +52,7 @@ public static class SigningKeyFile
                 writer.Write(Convert.ToBase64String(signer.ExportPrivateKey()) + "\n");
             }
 
-            if (TryPublishNoOverwrite(tempPath, fullPath))
+            if (TryPublishNoOverwrite(tempPath, fullPath, unixLink))
             {
                 logger.LogWarning("no signing key at {Path}, generated a new one", path);
                 return signer;
@@ -97,24 +103,25 @@ public static class SigningKeyFile
         }
     }
 
-    private static bool TryPublishNoOverwrite(string tempPath, string fullPath)
+    private static bool TryPublishNoOverwrite(string tempPath, string fullPath, UnixLinkDelegate unixLink)
     {
         if (!OperatingSystem.IsWindows())
         {
             // POSIX link(2) fails atomically with EEXIST if fullPath already exists, closing the
             // TOCTOU overwrite window that File.Move(..., overwrite: false) has on Unix.
-            if (Link(tempPath, fullPath) == 0)
+            if (unixLink(tempPath, fullPath, out var errno, out var errorMessage) == 0)
             {
                 return true;
             }
-            if (Directory.Exists(fullPath))
+            if (errno == EExist)
             {
-                throw new IOException($"signing key path '{fullPath}' is a directory");
-            }
-            if (File.Exists(fullPath))
-            {
+                if (Directory.Exists(fullPath))
+                {
+                    throw new IOException($"signing key path '{fullPath}' is a directory");
+                }
                 return false;
             }
+            throw new IOException($"could not publish signing key to '{fullPath}': {errorMessage} (errno {errno})");
         }
 
         try
@@ -126,6 +133,20 @@ public static class SigningKeyFile
         {
             return false;
         }
+    }
+
+    private static int UnixLink(string oldPath, string newPath, out int errno, out string errorMessage)
+    {
+        var result = Link(oldPath, newPath);
+        if (result == 0)
+        {
+            errno = 0;
+            errorMessage = "";
+            return 0;
+        }
+        errno = Marshal.GetLastPInvokeError();
+        errorMessage = Marshal.GetLastPInvokeErrorMessage();
+        return result;
     }
 
     [DllImport("libc", EntryPoint = "link", SetLastError = true)]
