@@ -90,6 +90,17 @@ public class ReceiptTests
         Assert.True(LogChecks.VerifyReceipt(back, signer.PublicKey).Ok);
     }
 
+    [Fact]
+    public void Null_receipt_fails_cleanly()
+    {
+        using var signer = TreeHeadSigner.Generate();
+
+        var result = LogChecks.VerifyReceipt(null!, signer.PublicKey);
+
+        Assert.False(result.Ok);
+        Assert.False(string.IsNullOrWhiteSpace(result.Message));
+    }
+
     [Theory]
     [InlineData("treeHead")]
     [InlineData("entry")]

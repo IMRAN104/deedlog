@@ -29,6 +29,9 @@ public sealed class EntryAppender(
 
     public async Task<Receipt> SubmitAsync(byte[] documentHash, IReadOnlyDictionary<string, string> metadata, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(documentHash);
+        ArgumentNullException.ThrowIfNull(metadata);
+
         var pending = new Pending(documentHash, metadata, new TaskCompletionSource<Receipt>(TaskCreationOptions.RunContinuationsAsynchronously));
         await _queue.Writer.WriteAsync(pending, ct);
 

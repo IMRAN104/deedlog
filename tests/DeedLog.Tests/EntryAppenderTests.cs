@@ -61,6 +61,19 @@ public sealed class EntryAppenderTests : IDisposable
         Assert.Equal(5, _store.Rows.Count);
     }
 
+    [Fact]
+    public async Task Null_inputs_throw_argument_null_exception()
+    {
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            _appender.SubmitAsync(null!, new Dictionary<string, string>(), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            _appender.SubmitAsync(new byte[MerkleHash.Size], null!, CancellationToken.None));
+
+        var log = new TransparencyLog(_signer, TimeProvider.System);
+        Assert.Throws<ArgumentNullException>(() => log.Load(null!));
+        Assert.Throws<ArgumentNullException>(() => log.Append(null!));
+    }
+
     private Task<Receipt> Submit(string document) =>
         _appender.SubmitAsync(
             SHA256.HashData(Encoding.UTF8.GetBytes(document)),

@@ -32,6 +32,8 @@ public sealed class TransparencyLog(TreeHeadSigner signer, TimeProvider clock)
     // there is no need to persist old ones: clients keep the ones they care about.
     public void Load(IEnumerable<byte[]> leafHashes)
     {
+        ArgumentNullException.ThrowIfNull(leafHashes);
+
         lock (_gate)
         {
             if (_tree.Size != 0)
@@ -49,6 +51,8 @@ public sealed class TransparencyLog(TreeHeadSigner signer, TimeProvider clock)
     /// <summary>Appends a batch and signs one tree head covering all of it.</summary>
     public SignedTreeHead Append(IReadOnlyList<byte[]> leafHashes)
     {
+        ArgumentNullException.ThrowIfNull(leafHashes);
+
         lock (_gate)
         {
             foreach (var hash in leafHashes)

@@ -40,6 +40,10 @@ public static class LogChecks
     /// <summary>Checks a receipt offline: tree head signature, then the entry's path to that root.</summary>
     public static CheckResult VerifyReceipt(Receipt receipt, ReadOnlySpan<byte> publicKey)
     {
+        if (receipt is null)
+        {
+            return CheckResult.Fail("receipt is missing");
+        }
         if (receipt.TreeHead is null || receipt.Entry is null || receipt.InclusionProof is null)
         {
             return CheckResult.Fail("receipt is missing its tree head, entry or inclusion proof");
