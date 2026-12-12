@@ -19,8 +19,8 @@ var app = builder.Build();
 
 var store = app.Services.GetRequiredService<ILeafStore>();
 var log = app.Services.GetRequiredService<TransparencyLog>();
-// Startup is intentionally fail-fast: if the store cannot be opened or has corrupt rows, the
-// process exits rather than serving an empty or partial tree head.
+// Startup is intentionally fail-fast: if the store cannot be opened, loaded, or rebuilt into the
+// tree, the process exits rather than serving an empty or partial tree head.
 await store.InitializeAsync();
 var stored = await store.LoadAllAsync();
 
