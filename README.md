@@ -238,14 +238,57 @@ spent starting the CLI binary for the CLI tests.
 | `GET` | `/proof/inclusion?index=&size=` | Inclusion proof for a leaf in the tree of that size. `size` defaults to the current size. |
 | `GET` | `/proof/consistency?from=&to=` | Consistency proof between two sizes. `to` defaults to the current size. |
 
+A receipt looks like this (a real response from a fresh log, with an empty metadata object and the
+first leaf, so the inclusion proof is empty):
+
+```json
+{
+  "leafIndex": 0,
+  "entry": {
+    "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "submittedAt": 1797086410120,
+    "metadata": {}
+  },
+  "inclusionProof": [],
+  "treeHead": {
+    "treeSize": 1,
+    "rootHash": "28f0b16e45fc0a24e1bb0e2caf415fe505888798e21767f25360b9e8600d383c",
+    "timestamp": 1797086410517,
+    "signature": "DugFRg6aOv1MI599o+UtceQseDvyb2eVrRCT6TIzRhs/otbdZlJJ+U4DNYigs547mSc0EvfeOKVOa2Zyxfo2Aw=="
+  }
+}
+```
+
+Both timestamps are Unix milliseconds on the log's clock. `submittedAt` is set once per writer batch,
+and the tree head is signed a moment later. Returned hashes are lowercase hex so they can be
+compared with `sha256sum` output by eye (submissions accept upper or lower case hex). Ed25519
+public keys and signatures are base64.
+
+### Limits and error contract
+
 Metadata is limited to 16 entries, non-empty and non-whitespace keys up to 64 UTF-16 code units, and
-values up to 1024 UTF-16 code units; `POST /entries` requires a JSON `Content-Type`
-(`application/json` or `application/*+json`) and caps request bodies at 256 KiB (returning HTTP 415
-or 413 Problem Details when violated). Returned hashes are lowercase hex so they can be compared
-with `sha256sum` output by eye (submissions accept upper or lower case hex); Ed25519 public keys and
-signatures are base64. Validation, size-limit, media-type, and availability errors (400, 413, 415,
-503) return RFC 7807 Problem Details (`application/problem+json`). The API has no built-in
-authentication, so bind it to localhost or place it behind an authenticated proxy.
+values up to 1024 UTF-16 code units. `POST /entries` requires a JSON `Content-Type`
+(`application/json` or `application/*+json`) and caps request bodies at 256 KiB (262,144 bytes),
+checked against `Content-Length` and again while reading, so chunked bodies are capped too.
+
+Every error is RFC 7807 Problem Details (`application/problem+json`) with `type`, `title`,
+`status` and `traceId`, plus a `detail` sentence where the handler gives a reason.
+
+| Status | When |
+|---|---|
+| 400 | `POST /entries`: empty body, invalid JSON, body is not an object, `documentHash` missing or not 64 hex characters, metadata outside the limits, body could not be read. Proof endpoints: missing or non-numeric parameter, or sizes outside the tree (`index` must be below `size`, `size` and `to` at most the current size, `from` at most `to`). |
+| 404 | Unknown path. |
+| 405 | Wrong method for a known path, with an `Allow` header. |
+| 413 | Request body over 256 KiB. |
+| 415 | `POST /entries` with a missing or non-JSON `Content-Type`. |
+| 503 | `POST /entries` when the log cannot take the entry: the store failed to write, or the writer stopped after an earlier failure. |
+
+Startup is different: if the database cannot be opened, read or turned into a tree (for example the
+`leaves` table has a gap in its indices), the process exits instead of serving.
+
+The API has no built-in authentication, no TLS and no rate limiting, so bind it to localhost or
+place it behind an authenticated proxy. It also has no lookup by document hash: the receipt in the
+`POST /entries` response is the only copy the log hands out.
 
 ## CLI
 
