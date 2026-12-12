@@ -43,7 +43,8 @@ sequenceDiagram
     A->>W: queue on a channel
     W->>DB: insert batch, gap-free indices
     W->>W: append to Merkle tree, sign tree head (Ed25519)
-    W-->>S: receipt: entry, leaf index, inclusion proof, signed tree head
+    W-->>A: complete queued submission with receipt
+    A-->>S: receipt: entry, leaf index, inclusion proof, signed tree head
     S->>S: deedlog verify receipt.json (offline)
     C->>A: GET /sth, GET /proof/consistency?from=old&to=new
     C->>C: accept the new head only if it extends the old one
@@ -51,8 +52,9 @@ sequenceDiagram
 
 1. A submitter hashes the document locally (SHA-256) and posts the hash plus a few metadata strings.
    The document never leaves their machine.
-2. The request goes onto a `System.Threading.Channels` queue. A single writer drains it, gives each
-   entry the next leaf index, stamps the time and writes the batch to SQLite in one transaction.
+2. The request goes onto a `System.Threading.Channels` queue. A single writer drains up to 256
+   queued entries per batch, gives each entry the next leaf index, stamps one UTC timestamp for the
+   batch, and writes the batch to SQLite in one transaction.
 3. The writer appends the leaf hashes to an in-memory RFC 6962 Merkle tree and signs a tree head:
    tree size, root hash and timestamp, signed with the log's Ed25519 key.
 4. Each submitter gets a receipt: the entry, its leaf index, the inclusion proof (O(log n) hashes)
@@ -69,15 +71,18 @@ The prefixes keep leaves and interior nodes in separate domains. Without them, t
 child hashes are also a valid leaf, so someone could present an interior node as if it were a logged
 entry and produce a working inclusion proof for it (a second preimage attack on the tree).
 
-Leaf data is a fixed binary layout: a version byte, the submission time, the 32 byte document hash,
-then the metadata pairs sorted by key, each length prefixed. Sorting means the same metadata always
+Leaf data is a fixed binary layout: a version byte (`0x00`), an 8-byte big-endian `Int64` Unix
+timestamp in milliseconds, the 32-byte raw document hash, a 2-byte big-endian `UInt16` metadata
+pair count, and the metadata pairs sorted by .NET `StringComparer.Ordinal` (UTF-16 code units). Each
+pair is UTF-8 encoded as a 2-byte big-endian `UInt16` key byte length, the key bytes, a 4-byte
+big-endian `UInt32` value byte length, and the value bytes. Sorting means the same metadata always
 hashes the same way whatever order the JSON arrived in. The receipt carries the entry, so the
 verifier rebuilds these bytes itself rather than trusting a leaf hash it was handed.
 
 ## Quickstart
 
-Needs the .NET 10 SDK (newer SDKs work too). The demo and load scripts also use `curl`, `jq` and
-`sqlite3`, and the load script uses `perl` for timing.
+Needs the .NET 10 SDK (newer SDKs work too). The demo and load scripts also use `curl` (7.66+ for
+`load.sh` `--parallel`), `jq` and `sqlite3`, and the load script uses `perl` for timing.
 
 ```bash
 git clone https://github.com/IMRAN104/deedlog.git
@@ -85,7 +90,7 @@ cd deedlog
 dotnet build
 dotnet test
 
-# start the log (data goes in src/DeedLog.Api/data/, the signing key is created on first start)
+# start the log (data goes in ./data/, the signing key is created on first start)
 dotnet run --project src/DeedLog.Api -- --urls http://127.0.0.1:5080
 ```
 
@@ -174,9 +179,10 @@ dotnet run --project src/DeedLog.Cli -- check-consistency \
 ### Load
 
 `scripts/load.sh` starts a fresh log and sends N submissions from one `curl --parallel` process
-with 32 requests in flight, then checks the leaves table and samples five receipts with the CLI.
-It exits non-zero if a receipt is missing, an index repeats or a sampled receipt fails. On my
-machine (4 cores, Linux, Release build, SQLite in WAL mode on local disk):
+with 32 requests in flight, prints the `leaves` table row count and index range for inspection, and
+verifies five sampled receipts with the CLI. Its exit check fails if the returned receipt count or
+distinct index count does not match N, or if any sampled receipt fails verification. On my machine
+(4 cores, Linux, Release build, SQLite in WAL mode on local disk):
 
 | Submissions | Wall time | Throughput | Indices | Tree heads signed | Proof size |
 |---|---|---|---|---|---|
@@ -184,13 +190,14 @@ machine (4 cores, Linux, Release build, SQLite in WAL mode on local disk):
 | 2,000 | 5.79 s | 346/s | 0..1999, no gaps | 136 | 11 hashes |
 | 10,000 | 25.17 s | 397/s | 0..9999, no gaps | 622 | 14 hashes |
 
-The tree head count shows the batching: under load the writer drains whatever is queued into one
-transaction and one signature, so 10,000 submissions needed 622 signatures. Proof size is the
-inclusion proof for leaf 0 and the consistency proof from size 1, both ceil(log2(tree size)) hashes.
-These are one-machine numbers from a script, not a benchmark.
+The tree head count shows the batching: under load the writer drains up to 256 queued entries per
+batch into one transaction and one signature, so 10,000 submissions needed 622 signatures. Proof size
+is the inclusion proof for leaf 0 and the consistency proof from size 1, both ceil(log2(tree size))
+hashes. These are one-machine numbers from a script, not a benchmark.
 
-The test suite (91 tests) runs in about 10 seconds in Release, most of it spent starting the CLI
-binary for the CLI tests.
+The test suite (117 test cases across 70 test methods, counted via `dotnet test --list-tests` with
+expanded xUnit theories) runs in about 10 to 15 seconds in Release, most of it spent starting the
+CLI binary for the CLI tests.
 
 ## API
 
@@ -202,8 +209,9 @@ binary for the CLI tests.
 | `GET` | `/proof/inclusion?index=&size=` | Inclusion proof for a leaf in the tree of that size. `size` defaults to the current size. |
 | `GET` | `/proof/consistency?from=&to=` | Consistency proof between two sizes. `to` defaults to the current size. |
 
-Metadata is limited to 16 entries, keys up to 64 characters, values up to 1024. Hashes are lowercase
-hex everywhere so they can be compared with `sha256sum` output by eye.
+Metadata is limited to 16 entries, non-empty and non-whitespace keys up to 64 UTF-16 code units, and
+values up to 1024 UTF-16 code units. Hashes are lowercase hex everywhere so they can be compared
+with `sha256sum` output by eye; Ed25519 public keys and signatures are base64.
 
 ## CLI
 
@@ -217,8 +225,8 @@ deedlog hash <file>
 `follow` is the client loop run once: on first use it saves the log's tree head, and after that it
 only replaces the saved head with one the log can prove extends it. Exit codes are 0 for verified,
 1 for a failed check and 2 for bad input, so it can run from cron. Runs that overlap take turns on
-a lock file next to the state file (`<last-sth.json>.lock`), so a slow run cannot save an older head
-over a newer one. Unknown options and extra
+a lock file next to the state file (`<last-sth.json>.lock`), waiting up to 60 seconds before failing
+with exit code 2, so a slow run cannot save an older head over a newer one. Unknown options and extra
 arguments are errors (exit 2), so a typo such as `--doc` cannot turn a document check into a pass.
 
 ## Project layout
@@ -239,7 +247,7 @@ that rehashes everything from the raw leaves. With fixed seeds, the tests:
 
 - compare the root at every size from 0 to 300, including historical roots after the tree has grown
 - verify every inclusion proof for every leaf in every tree size up to 300, and compare proofs with
-  the RFC's `PATH` definition (all leaves up to size 40, three sampled leaves per size up to 300)
+  the RFC's `PATH` definition (all leaves up to size 40, up to three sampled leaves per size up to 300)
 - compare every consistency proof for every `(m, n)` pair up to 64 with the RFC's `PROOF`
   definition, and verify 3,000 random pairs up to 300
 - check that flipped bits in leaves, roots or proof elements, wrong indices, and proofs with a hash
@@ -272,7 +280,9 @@ also runs `scripts/demo.sh`.
   insert rolls back and leaves both unchanged, and the next batch reuses the same indices. If the
   tree fails after the rows are committed, the writer refuses further entries and stops the process,
   and the restart rebuilds the tree from storage. On shutdown, entries already queued are still
-  written. Batching gives one transaction and one signature per batch.
+  written. Batching gives one transaction and one signature per batch. Storage or writer failures on
+  `POST /entries` return HTTP 503 Problem Details, and startup fails fast if the database cannot be
+  loaded.
 - **SQLite, hand-written SQL.** One table, five columns, and the queries are easier to read than EF
   would make them. SQLite is enough for a demo and a single node, and the log's integrity comes from
   the tree and the signatures. For production I would swap in Postgres behind the same `ILeafStore`
