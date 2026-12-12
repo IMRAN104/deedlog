@@ -3,7 +3,6 @@ extern alias cli;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -14,8 +13,6 @@ namespace DeedLog.Tests;
 // Runs the real deedlog binary, so exit codes and unhandled exceptions are seen the way cron sees them.
 public sealed class CliTests : IDisposable
 {
-    private static readonly DateTimeOffset Now = new(2026, 12, 1, 9, 30, 0, TimeSpan.Zero);
-
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "deedlog-cli-" + Guid.NewGuid().ToString("N"));
     private readonly TreeHeadSigner _signer = TreeHeadSigner.Generate();
     private readonly List<byte[]> _leaves = TestTrees.RandomLeaves(9, 51);
@@ -26,13 +23,13 @@ public sealed class CliTests : IDisposable
     public CliTests()
     {
         Directory.CreateDirectory(_dir);
-        _keyFile = Write("log.pub", JsonSerializer.Serialize(new { algorithm = "Ed25519", publicKey = Convert.ToBase64String(_signer.PublicKey) }));
+        _keyFile = Write("log.pub", JsonSerializer.Serialize(new { algorithm = TreeHeadSigner.AlgorithmName, publicKey = Convert.ToBase64String(_signer.PublicKey) }));
         _document = Write("deed.txt", "Deed of sale, plot 17");
 
         var entry = new LogEntry
         {
-            DocumentHash = SHA256.HashData(Encoding.UTF8.GetBytes("Deed of sale, plot 17")),
-            SubmittedAt = Now.ToUnixTimeMilliseconds(),
+            DocumentHash = TestTrees.HashOf("Deed of sale, plot 17"),
+            SubmittedAt = TestTrees.Now.ToUnixTimeMilliseconds(),
             Metadata = new Dictionary<string, string> { ["kind"] = "deed" },
         };
         _leaves[4] = entry.LeafHash();
@@ -42,7 +39,7 @@ public sealed class CliTests : IDisposable
             LeafIndex = 4,
             Entry = entry,
             InclusionProof = tree.InclusionProof(4, tree.Size),
-            TreeHead = _signer.Sign(tree.Size, tree.RootHash(), Now),
+            TreeHead = _signer.Sign(tree.Size, tree.RootHash(), TestTrees.Now),
         }, DeedLogJson.Options));
     }
 
@@ -73,6 +70,8 @@ public sealed class CliTests : IDisposable
     [InlineData("verify", "{receipt}", "extra", "--key", "{key}")]
     [InlineData("verify", "{receipt}", "-k", "{key}")]
     [InlineData("verify", "{receipt}")]
+    [InlineData("verify", "{receipt}", "--key", "{key}", "--key", "{key}")]
+    [InlineData("verify", "{receipt}", "--key", "{key}", "--document", "missing.txt")]
     [InlineData("verify", "missing.json", "--key", "{key}")]
     [InlineData("hash")]
     [InlineData("hash", "")]
@@ -92,6 +91,8 @@ public sealed class CliTests : IDisposable
     [InlineData("verify", "--help")]
     [InlineData("follow", "-h")]
     [InlineData("--help")]
+    [InlineData("-h")]
+    [InlineData("help")]
     public void Help_exits_with_0(params string[] args)
     {
         var result = Run(args);
@@ -164,27 +165,43 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public void Public_key_formats_and_empty_receipt_are_validated()
+    {
+        var plainKey = Write("plain.pub", Convert.ToBase64String(_signer.PublicKey) + "\n");
+        Assert.Equal(0, Run("verify", _receipt, "--key", plainKey).Exit);
+
+        var shortKey = Write("short.pub", Convert.ToBase64String(new byte[16]));
+        Assert.Equal(2, Run("verify", _receipt, "--key", shortKey).Exit);
+
+        var missingProp = Write("missing-prop.pub", "{}");
+        Assert.Equal(2, Run("verify", _receipt, "--key", missingProp).Exit);
+
+        var nullReceipt = Write("null-receipt.json", "null");
+        Assert.Equal(2, Run("verify", nullReceipt, "--key", _keyFile).Exit);
+    }
+
+    [Fact]
     public void Hash_prints_the_sha256_of_the_file()
     {
         var result = Run("hash", _document);
 
         Assert.Equal(0, result.Exit);
-        Assert.Equal(Hex.Encode(SHA256.HashData(Encoding.UTF8.GetBytes("Deed of sale, plot 17"))), result.Out.Trim());
+        Assert.Equal(Hex.Encode(TestTrees.HashOf("Deed of sale, plot 17")), result.Out.Trim());
     }
 
     [Fact]
     public void Check_consistency_passes_for_an_extension_and_fails_for_a_rewrite()
     {
         var tree = TestTrees.Build(_leaves);
-        var old = Write("old.json", Json(_signer.Sign(5, tree.RootHash(5), Now)));
-        var current = Write("new.json", Json(_signer.Sign(9, tree.RootHash(9), Now)));
+        var old = Write("old.json", Json(_signer.Sign(5, tree.RootHash(5), TestTrees.Now)));
+        var current = Write("new.json", Json(_signer.Sign(9, tree.RootHash(9), TestTrees.Now)));
         var proof = Write("proof.json", Json(new ConsistencyProof { From = 5, To = 9, Proof = tree.ConsistencyProof(5, 9) }));
         Assert.Equal(0, Run("check-consistency", old, current, proof, "--key", _keyFile).Exit);
 
         var rewritten = _leaves.ToList();
         rewritten[1] = TestTrees.Flip(rewritten[1]);
         var forged = TestTrees.Build(rewritten);
-        current = Write("new.json", Json(_signer.Sign(9, forged.RootHash(), Now)));
+        current = Write("new.json", Json(_signer.Sign(9, forged.RootHash(), TestTrees.Now)));
         proof = Write("proof.json", Json(new ConsistencyProof { From = 5, To = 9, Proof = forged.ConsistencyProof(5, 9) }));
         Assert.Equal(1, Run("check-consistency", old, current, proof, "--key", _keyFile).Exit);
     }
@@ -215,6 +232,40 @@ public sealed class CliTests : IDisposable
         Assert.Equal(1, Run("follow", "--log", server.Url, "--key", _keyFile, "--state", state).Exit);
 
         Assert.Equal(honest.RootHash(), ReadHead(state).RootHash);
+    }
+
+    [Fact]
+    public void Follow_handles_bad_saved_state_and_log_http_failures()
+    {
+        var honest = TestTrees.Build(_leaves);
+        using var server = new StubLog();
+        server.Serve(honest, 5, _signer);
+
+        using var stranger = TreeHeadSigner.Generate();
+        var badSigState = Write("bad-sig-state.json", Json(stranger.Sign(5, honest.RootHash(5), TestTrees.Now)));
+        var badSig = Run("follow", "--log", server.Url, "--key", _keyFile, "--state", badSigState);
+        Assert.Equal(1, badSig.Exit);
+        Assert.StartsWith("FAIL: ", badSig.Out);
+
+        var corruptState = Write("corrupt-state.json", "{not json");
+        var corrupt = Run("follow", "--log", server.Url, "--key", _keyFile, "--state", corruptState);
+        Assert.Equal(2, corrupt.Exit);
+        Assert.DoesNotContain("Unhandled exception", corrupt.Err);
+
+        var state = Path.Combine(_dir, "growing-state.json");
+        Assert.Equal(0, Run("follow", "--log", server.Url, "--key", _keyFile, "--state", state).Exit);
+        Assert.Equal(5, ReadHead(state).TreeSize);
+
+        server.Serve(honest, 9, _signer, failProof: true);
+        var proofFailure = Run("follow", "--log", server.Url, "--key", _keyFile, "--state", state);
+        Assert.Equal(2, proofFailure.Exit);
+        Assert.DoesNotContain("Unhandled exception", proofFailure.Err);
+        Assert.Equal(5, ReadHead(state).TreeSize);
+
+        server.ServeRawSth("null");
+        var emptySth = Run("follow", "--log", server.Url, "--key", _keyFile, "--state", state);
+        Assert.Equal(2, emptySth.Exit);
+        Assert.DoesNotContain("Unhandled exception", emptySth.Err);
     }
 
     [Theory]
@@ -262,7 +313,7 @@ public sealed class CliTests : IDisposable
         }
 
         using var acquired = await contender.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.NotNull(acquired);
+        Assert.True(acquired.CanRead);
     }
 
     [Fact]
@@ -300,7 +351,7 @@ public sealed class CliTests : IDisposable
         Assert.Equal(5, ReadHead(state).TreeSize);
 
         using var acquired = await contender.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.NotNull(acquired);
+        Assert.True(acquired.CanRead);
     }
 
     private string Fill(string arg) => arg
@@ -365,7 +416,7 @@ public sealed class CliTests : IDisposable
         private readonly HttpListener _listener;
         private readonly Task _loop;
         private readonly CancellationTokenSource _disposing = new();
-        private volatile Func<string, string?> _handler = _ => null;
+        private volatile Func<string, (int Status, string? Body)> _handler = _ => (404, null);
         private RequestPause? _pause;
         private int _requestCount;
 
@@ -416,21 +467,28 @@ public sealed class CliTests : IDisposable
             return ((IPEndPoint)probe.LocalEndpoint).Port;
         }
 
-        public void Serve(MerkleTree tree, long size, TreeHeadSigner signer)
+        public void Serve(MerkleTree tree, long size, TreeHeadSigner signer, bool failProof = false)
         {
-            var head = Json(signer.Sign(size, tree.RootHash(size), Now));
+            var head = Json(signer.Sign(size, tree.RootHash(size), TestTrees.Now));
             _handler = url =>
             {
                 if (url == "/sth")
                 {
-                    return head;
+                    return (200, head);
+                }
+                if (failProof)
+                {
+                    return (500, "internal error");
                 }
                 var query = System.Web.HttpUtility.ParseQueryString(new Uri("http://x" + url).Query);
                 var from = long.Parse(query["from"]!);
                 var to = long.Parse(query["to"]!);
-                return Json(new ConsistencyProof { From = from, To = to, Proof = tree.ConsistencyProof(from, to) });
+                return (200, Json(new ConsistencyProof { From = from, To = to, Proof = tree.ConsistencyProof(from, to) }));
             };
         }
+
+        public void ServeRawSth(string rawBody) =>
+            _handler = url => url == "/sth" ? (200, rawBody) : (404, null);
 
         private async Task Loop()
         {
@@ -460,8 +518,8 @@ public sealed class CliTests : IDisposable
                         return;
                     }
                 }
-                var body = _handler(context.Request.RawUrl!);
-                context.Response.StatusCode = body is null ? 404 : 200;
+                var (status, body) = _handler(context.Request.RawUrl!);
+                context.Response.StatusCode = status;
                 if (body is not null)
                 {
                     await context.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(body));
