@@ -92,7 +92,14 @@ public sealed class CliTests : IDisposable
     [InlineData("verify", "--help")]
     [InlineData("follow", "-h")]
     [InlineData("--help")]
-    public void Help_exits_with_0(params string[] args) => Assert.Equal(0, Run(args).Exit);
+    public void Help_exits_with_0(params string[] args)
+    {
+        var result = Run(args);
+
+        Assert.Equal(0, result.Exit);
+        Assert.Contains("usage:", result.Out);
+        Assert.Contains("deedlog verify", result.Out);
+    }
 
     [Theory]
     [InlineData("treeHead", null, 1)]

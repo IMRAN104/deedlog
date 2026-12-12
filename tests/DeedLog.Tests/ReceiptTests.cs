@@ -68,12 +68,13 @@ public class ReceiptTests
                 TreeHead = head,
             };
 
-            Assert.True(LogChecks.VerifyReceipt(receipt, signer.PublicKey).Ok);
+            var check = LogChecks.VerifyReceipt(receipt, signer.PublicKey);
+            Assert.True(check.Ok, $"leaf {i}: {check.Message}");
 
             var edited = receipt with { Entry = receipt.Entry with { Metadata = new Dictionary<string, string> { ["n"] = "edited" } } };
-            Assert.False(LogChecks.VerifyReceipt(edited, signer.PublicKey).Ok);
-            Assert.False(LogChecks.VerifyReceipt(receipt with { LeafIndex = (i + 1) % entries.Count }, signer.PublicKey).Ok);
-            Assert.False(LogChecks.VerifyReceipt(receipt with { TreeHead = head with { TreeSize = head.TreeSize + 1 } }, signer.PublicKey).Ok);
+            Assert.False(LogChecks.VerifyReceipt(edited, signer.PublicKey).Ok, $"leaf {i}: edited metadata should fail");
+            Assert.False(LogChecks.VerifyReceipt(receipt with { LeafIndex = (i + 1) % entries.Count }, signer.PublicKey).Ok, $"leaf {i}: wrong index should fail");
+            Assert.False(LogChecks.VerifyReceipt(receipt with { TreeHead = head with { TreeSize = head.TreeSize + 1 } }, signer.PublicKey).Ok, $"leaf {i}: wrong tree size should fail");
         }
     }
 

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -27,7 +28,11 @@ public sealed class ApiTests : IDisposable
         var receipts = await Task.WhenAll(Enumerable.Range(0, count).Select(i => Submit(http, $"document {i}")));
 
         Assert.Equal(Enumerable.Range(0, count).Select(i => (long)i), receipts.Select(r => r.LeafIndex).Order());
-        Assert.All(receipts, r => Assert.True(LogChecks.VerifyReceipt(r, key).Ok));
+        Assert.All(receipts, r =>
+        {
+            var check = LogChecks.VerifyReceipt(r, key);
+            Assert.True(check.Ok, $"leaf {r.LeafIndex}: {check.Message}");
+        });
 
         var head = await http.GetFromJsonAsync<SignedTreeHead>("/sth", DeedLogJson.Options);
         Assert.Equal(count, head!.TreeSize);
@@ -38,7 +43,8 @@ public sealed class ApiTests : IDisposable
             var old = receipts.First(r => r.TreeHead.TreeSize == size).TreeHead;
             var proof = await http.GetFromJsonAsync<ConsistencyProof>(
                 $"/proof/consistency?from={size}&to={count}", DeedLogJson.Options);
-            Assert.True(LogChecks.VerifyExtension(old, head, proof, key).Ok);
+            var extension = LogChecks.VerifyExtension(old, head, proof, key);
+            Assert.True(extension.Ok, $"consistency {size} -> {count}: {extension.Message}");
         }
     }
 
@@ -81,18 +87,16 @@ public sealed class ApiTests : IDisposable
         Assert.Equal(rootBefore, after.RootHash);
     }
 
-    [Fact]
+    [UnixOnlyFact]
+    [UnsupportedOSPlatform("windows")]
     public async Task Signing_key_file_is_only_readable_by_its_owner()
     {
         await using var app = StartApi();
         await app.CreateClient().GetStringAsync("/sth");
 
-        if (!OperatingSystem.IsWindows())
-        {
-            Assert.Equal(
-                UnixFileMode.UserRead | UnixFileMode.UserWrite,
-                File.GetUnixFileMode(Path.Combine(_dataDir, "log.key")));
-        }
+        Assert.Equal(
+            UnixFileMode.UserRead | UnixFileMode.UserWrite,
+            File.GetUnixFileMode(Path.Combine(_dataDir, "log.key")));
     }
 
     [Theory]
@@ -138,6 +142,8 @@ public sealed class ApiTests : IDisposable
         var response = await app.CreateClient().PostAsync("/entries", new StringContent(body, Encoding.UTF8, "application/json"));
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.False(string.IsNullOrWhiteSpace(json.RootElement.GetProperty("error").GetString()));
     }
 
     [Theory]
@@ -152,7 +158,10 @@ public sealed class ApiTests : IDisposable
         var http = app.CreateClient();
         await Submit(http, "only one");
 
-        Assert.Equal(HttpStatusCode.BadRequest, (await http.GetAsync(url)).StatusCode);
+        var response = await http.GetAsync(url);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.False(string.IsNullOrWhiteSpace(json.RootElement.GetProperty("error").GetString()));
     }
 
     [Fact]
@@ -233,6 +242,17 @@ public sealed class ApiTests : IDisposable
             }
             _rows.AddRange(leaves);
             return Task.CompletedTask;
+        }
+    }
+}
+
+internal sealed class UnixOnlyFactAttribute : FactAttribute
+{
+    public UnixOnlyFactAttribute()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Skip = "Unix file mode permissions are not supported on Windows.";
         }
     }
 }
