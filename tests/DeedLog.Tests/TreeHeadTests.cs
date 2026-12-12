@@ -36,10 +36,21 @@ public class TreeHeadTests
     public void Empty_tree_heads_must_carry_the_empty_root()
     {
         using var signer = TreeHeadSigner.Generate();
+        var bogusRoot = MerkleHash.Leaf([1]);
 
         Assert.True(signer.Sign(0, MerkleHash.Empty(), Now).HasValidSignature(signer.PublicKey));
-        Assert.False(signer.Sign(0, MerkleHash.Leaf([1]), Now).HasValidSignature(signer.PublicKey));
+        Assert.Throws<ArgumentException>(() => signer.Sign(0, bogusRoot, Now));
         Assert.Throws<ArgumentOutOfRangeException>(() => signer.Sign(-1, MerkleHash.Empty(), Now));
+
+        var timestamp = Now.ToUnixTimeMilliseconds();
+        var forged = new SignedTreeHead
+        {
+            TreeSize = 0,
+            RootHash = bogusRoot,
+            Timestamp = timestamp,
+            Signature = TestTrees.SignRaw(signer, SignedTreeHead.BytesToSign(0, bogusRoot, timestamp)),
+        };
+        Assert.False(forged.HasValidSignature(signer.PublicKey));
     }
 
     [Fact]
@@ -119,7 +130,15 @@ public class TreeHeadTests
 
         var sameSize = signer.Sign(6, rewritten.RootHash(6), Now.AddMinutes(1));
         var empty = new ConsistencyProof { From = 6, To = 6, Proof = [] };
-        Assert.False(LogChecks.VerifyExtension(trusted, sameSize, empty, signer.PublicKey).Ok);
+        var sameSizeRewrite = LogChecks.VerifyExtension(trusted, sameSize, empty, signer.PublicKey);
+        Assert.False(sameSizeRewrite.Ok);
+        Assert.Contains("roots differ", sameSizeRewrite.Message);
+
+        var bogusProof = new ConsistencyProof { From = 6, To = 6, Proof = [MerkleHash.Leaf([1])] };
+        var nonEmptySameSize = LogChecks.VerifyExtension(trusted, trusted, bogusProof, signer.PublicKey);
+        Assert.False(nonEmptySameSize.Ok);
+        Assert.DoesNotContain("roots differ", nonEmptySameSize.Message);
+        Assert.Contains("empty", nonEmptySameSize.Message);
     }
 
     [Fact]

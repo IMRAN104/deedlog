@@ -12,10 +12,12 @@ public sealed class TransparencyLog(TreeHeadSigner signer, TimeProvider clock)
     private readonly MerkleTree _tree = new();
     private SignedTreeHead? _head;
 
+    private readonly byte[] _publicKey = signer.PublicKey;
+
     public SignedTreeHead CurrentHead =>
         Volatile.Read(ref _head) ?? throw new InvalidOperationException("log has not been loaded yet");
 
-    public byte[] PublicKey { get; } = signer.PublicKey;
+    public byte[] PublicKey => (byte[])_publicKey.Clone();
 
     public long Size
     {
@@ -36,7 +38,7 @@ public sealed class TransparencyLog(TreeHeadSigner signer, TimeProvider clock)
 
         lock (_gate)
         {
-            if (_tree.Size != 0)
+            if (_head is not null)
             {
                 throw new InvalidOperationException("log is already loaded");
             }

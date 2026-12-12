@@ -22,6 +22,7 @@ public sealed record SignedTreeHead
     // signature over anything else this key might sign later.
     private static readonly byte[] Context = Encoding.ASCII.GetBytes("deedlog tree head v1\0");
 
+    /// <summary>Builds the signed payload in wire order: context, timestamp, tree size, root hash.</summary>
     public static byte[] BytesToSign(long treeSize, ReadOnlySpan<byte> rootHash, long timestamp)
     {
         if (rootHash.Length != MerkleHash.Size)
@@ -60,6 +61,8 @@ public sealed record SignedTreeHead
 /// <summary>Holds the log's Ed25519 private key and signs tree heads with it.</summary>
 public sealed class TreeHeadSigner : IDisposable
 {
+    public const string AlgorithmName = "Ed25519";
+
     internal static readonly SignatureAlgorithm Algorithm = SignatureAlgorithm.Ed25519;
 
     private readonly Key _key;
@@ -87,6 +90,14 @@ public sealed class TreeHeadSigner : IDisposable
     public SignedTreeHead Sign(long treeSize, ReadOnlySpan<byte> rootHash, DateTimeOffset at)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(treeSize);
+        if (rootHash.Length != MerkleHash.Size)
+        {
+            throw new ArgumentException($"root hash must be {MerkleHash.Size} bytes", nameof(rootHash));
+        }
+        if (treeSize == 0 && !MerkleHash.AreEqual(rootHash, MerkleHash.Empty()))
+        {
+            throw new ArgumentException("empty tree must use the empty root hash", nameof(rootHash));
+        }
         var timestamp = at.ToUnixTimeMilliseconds();
         return new SignedTreeHead
         {

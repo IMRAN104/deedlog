@@ -5,7 +5,7 @@ namespace DeedLog.Core;
 
 public static class Hex
 {
-    public static string Encode(ReadOnlySpan<byte> bytes) => Convert.ToHexString(bytes).ToLowerInvariant();
+    public static string Encode(ReadOnlySpan<byte> bytes) => Convert.ToHexStringLower(bytes);
 
     public static byte[] Decode(string hex) => Convert.FromHexString(hex);
 

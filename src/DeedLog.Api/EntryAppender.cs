@@ -31,6 +31,10 @@ public sealed class EntryAppender(
     {
         ArgumentNullException.ThrowIfNull(documentHash);
         ArgumentNullException.ThrowIfNull(metadata);
+        if (documentHash.Length != MerkleHash.Size)
+        {
+            throw new ArgumentException($"document hash must be {MerkleHash.Size} bytes", nameof(documentHash));
+        }
 
         var pending = new Pending(documentHash, metadata, new TaskCompletionSource<Receipt>(TaskCreationOptions.RunContinuationsAsynchronously));
         await _queue.Writer.WriteAsync(pending, ct);

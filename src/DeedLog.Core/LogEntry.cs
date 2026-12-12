@@ -56,7 +56,7 @@ public sealed record LogEntry
             .Select(p => (Key: Encoding.UTF8.GetBytes(p.Key), Value: Encoding.UTF8.GetBytes(p.Value)))
             .ToList();
 
-        var length = 1 + 8 + MerkleHash.Size + 2 + pairs.Sum(p => 2 + p.Key.Length + 4 + p.Value.Length);
+        var length = checked(1 + 8 + MerkleHash.Size + 2 + pairs.Sum(p => checked(2 + p.Key.Length + 4 + p.Value.Length)));
         var bytes = new byte[length];
         var span = bytes.AsSpan();
 

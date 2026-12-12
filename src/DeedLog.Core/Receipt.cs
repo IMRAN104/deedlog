@@ -121,12 +121,17 @@ public static class LogChecks
 
         if (!ProofVerifier.VerifyConsistency(trusted.TreeSize, candidate.TreeSize, trusted.RootHash, candidate.RootHash, path))
         {
-            return candidate.TreeSize == trusted.TreeSize
-                ? CheckResult.Fail(
-                    $"both tree heads claim {trusted.TreeSize} leaves but the roots differ, the log rewrote its history")
-                : CheckResult.Fail(
-                    $"the tree of size {candidate.TreeSize} is not an extension of the tree of size {trusted.TreeSize}, " +
-                    "the log rewrote its history");
+            if (candidate.TreeSize == trusted.TreeSize)
+            {
+                return MerkleHash.AreEqual(trusted.RootHash, candidate.RootHash)
+                    ? CheckResult.Fail(
+                        $"both tree heads claim {trusted.TreeSize} leaves with the same root, so the consistency proof must be empty")
+                    : CheckResult.Fail(
+                        $"both tree heads claim {trusted.TreeSize} leaves but the roots differ, the log rewrote its history");
+            }
+            return CheckResult.Fail(
+                $"the tree of size {candidate.TreeSize} is not an extension of the tree of size {trusted.TreeSize}, " +
+                "the log rewrote its history");
         }
 
         return CheckResult.Pass(

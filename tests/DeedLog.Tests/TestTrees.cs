@@ -33,4 +33,13 @@ internal static class TestTrees
         copy[bit / 8 % copy.Length] ^= (byte)(1 << (bit % 8));
         return copy;
     }
+
+    public static byte[] SignRaw(TreeHeadSigner signer, byte[] data)
+    {
+        using var key = NSec.Cryptography.Key.Import(
+            NSec.Cryptography.SignatureAlgorithm.Ed25519,
+            signer.ExportPrivateKey(),
+            NSec.Cryptography.KeyBlobFormat.RawPrivateKey);
+        return NSec.Cryptography.SignatureAlgorithm.Ed25519.Sign(key, data);
+    }
 }

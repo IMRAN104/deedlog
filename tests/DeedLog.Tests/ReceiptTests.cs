@@ -174,7 +174,7 @@ public class ReceiptTests
             TreeSize = 1,
             RootHash = root,
             Timestamp = stamp,
-            Signature = SignRaw(signer, SignedTreeHead.BytesToSign(1, root, stamp)),
+            Signature = TestTrees.SignRaw(signer, SignedTreeHead.BytesToSign(1, root, stamp)),
         };
         var receipt = new Receipt { LeafIndex = 0, Entry = entry, InclusionProof = [], TreeHead = head };
 
@@ -182,15 +182,6 @@ public class ReceiptTests
 
         Assert.True(result.Ok);
         Assert.Contains(stamp.ToString(), result.Message);
-    }
-
-    private static byte[] SignRaw(TreeHeadSigner signer, byte[] data)
-    {
-        using var key = NSec.Cryptography.Key.Import(
-            NSec.Cryptography.SignatureAlgorithm.Ed25519,
-            signer.ExportPrivateKey(),
-            NSec.Cryptography.KeyBlobFormat.RawPrivateKey);
-        return NSec.Cryptography.SignatureAlgorithm.Ed25519.Sign(key, data);
     }
 
     private static (JsonObject Json, byte[] Key) SignedReceiptJson()

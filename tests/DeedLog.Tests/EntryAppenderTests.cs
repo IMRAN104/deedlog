@@ -76,6 +76,29 @@ public sealed class EntryAppenderTests : IDisposable
     }
 
     [Fact]
+    public async Task Wrong_length_document_hash_throws_argument_exception_on_submit()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _appender.SubmitAsync(new byte[MerkleHash.Size - 1], new Dictionary<string, string>(), cts.Token));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _appender.SubmitAsync(new byte[MerkleHash.Size + 1], new Dictionary<string, string>(), cts.Token));
+    }
+
+    [Fact]
+    public void TransparencyLog_rejects_second_load_after_empty_load_and_copies_public_key()
+    {
+        var log = new TransparencyLog(_signer, TimeProvider.System);
+        log.Load([]);
+
+        Assert.Throws<InvalidOperationException>(() => log.Load([]));
+
+        var first = log.PublicKey;
+        first[0] ^= 0xff;
+        Assert.Equal(_signer.PublicKey, log.PublicKey);
+    }
+
+    [Fact]
     public async Task Tree_failure_after_commit_stops_application_and_rejects_queued_and_new_entries()
     {
         await _appender.StartAsync(CancellationToken.None);
