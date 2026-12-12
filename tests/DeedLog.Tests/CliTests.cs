@@ -1,3 +1,5 @@
+extern alias cli;
+
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -176,6 +178,25 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task LockAsync_waits_for_holder_and_times_out_when_held()
+    {
+        var lockPath = Path.Combine(_dir, "direct.lock");
+
+        Task<FileStream> contender;
+        using (new FileStream(lockPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+        {
+            await Assert.ThrowsAsync<IOException>(() => cli::DeedLog.Cli.Files.LockAsync(lockPath, TimeSpan.FromMilliseconds(250)));
+
+            contender = cli::DeedLog.Cli.Files.LockAsync(lockPath, TimeSpan.FromSeconds(5));
+            await Task.Delay(TimeSpan.FromMilliseconds(250));
+            Assert.False(contender.IsCompleted);
+        }
+
+        using var acquired = await contender.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.NotNull(acquired);
+    }
+
+    [Fact]
     public async Task Follow_waits_for_another_run_holding_the_state_lock()
     {
         var state = Path.Combine(_dir, "state.json");
@@ -186,12 +207,15 @@ public sealed class CliTests : IDisposable
         using (new FileStream(state + ".lock", FileMode.Create, FileAccess.ReadWrite, FileShare.None))
         {
             run = Task.Run(() => Run("follow", "--log", server.Url, "--key", _keyFile, "--state", state));
-            await Task.Delay(TimeSpan.FromSeconds(1.5));
+            await Task.Delay(TimeSpan.FromMilliseconds(500));
             Assert.False(run.IsCompleted);
+            Assert.Equal(0, server.RequestCount);
             Assert.False(File.Exists(state));
         }
 
-        Assert.Equal(0, (await run).Exit);
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(0, result.Exit);
+        Assert.True(server.RequestCount >= 1);
         Assert.Equal(5, ReadHead(state).TreeSize);
     }
 
@@ -231,8 +255,18 @@ public sealed class CliTests : IDisposable
         using var process = Process.Start(start)!;
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
-        process.WaitForExit();
-        return (process.ExitCode, stdout.Result, stderr.Result);
+        var timeout = TimeSpan.FromSeconds(30);
+        if (!process.WaitForExit((int)timeout.TotalMilliseconds))
+        {
+            process.Kill(entireProcessTree: true);
+            process.WaitForExit(5000);
+            throw new TimeoutException($"deedlog {string.Join(' ', args)} did not exit within {timeout.TotalSeconds:0}s");
+        }
+        if (!Task.WhenAll(stdout, stderr).Wait(TimeSpan.FromSeconds(5)))
+        {
+            throw new TimeoutException($"deedlog {string.Join(' ', args)} did not close output streams");
+        }
+        return (process.ExitCode, stdout.GetAwaiter().GetResult(), stderr.GetAwaiter().GetResult());
     }
 
     public void Dispose()
@@ -244,24 +278,46 @@ public sealed class CliTests : IDisposable
     // Just enough of the log's HTTP API for follow: /sth and /proof/consistency for a given tree.
     private sealed class StubLog : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private readonly HttpListener _listener;
         private readonly Task _loop;
         private volatile Func<string, string?> _handler = _ => null;
+        private int _requestCount;
 
         public StubLog()
         {
-            var probe = new TcpListener(IPAddress.Loopback, 0);
-            probe.Start();
-            var port = ((IPEndPoint)probe.LocalEndpoint).Port;
-            probe.Stop();
+            for (var attempt = 0; attempt < 10; attempt++)
+            {
+                var port = PickFreePort();
+                var url = $"http://127.0.0.1:{port}/";
+                var listener = new HttpListener();
+                listener.Prefixes.Add(url);
+                try
+                {
+                    listener.Start();
+                    _listener = listener;
+                    Url = url;
+                    _loop = Task.Run(Loop);
+                    return;
+                }
+                catch (HttpListenerException) when (attempt < 9)
+                {
+                    listener.Close();
+                }
+            }
 
-            Url = $"http://127.0.0.1:{port}/";
-            _listener.Prefixes.Add(Url);
-            _listener.Start();
-            _loop = Task.Run(Loop);
+            throw new InvalidOperationException("could not bind StubLog listener");
         }
 
         public string Url { get; }
+
+        public int RequestCount => Volatile.Read(ref _requestCount);
+
+        private static int PickFreePort()
+        {
+            using var probe = new TcpListener(IPAddress.Loopback, 0);
+            probe.Start();
+            return ((IPEndPoint)probe.LocalEndpoint).Port;
+        }
 
         public void Serve(MerkleTree tree, long size, TreeHeadSigner signer)
         {
@@ -293,6 +349,7 @@ public sealed class CliTests : IDisposable
                     return;
                 }
 
+                Interlocked.Increment(ref _requestCount);
                 var body = _handler(context.Request.RawUrl!);
                 context.Response.StatusCode = body is null ? 404 : 200;
                 if (body is not null)

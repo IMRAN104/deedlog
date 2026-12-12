@@ -19,7 +19,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\DeedLog.Core\DeedLog.Core.csproj" />
     <ProjectReference Include="..\..\src\DeedLog.Api\DeedLog.Api.csproj" />
-    <ProjectReference Include="..\..\src\DeedLog.Cli\DeedLog.Cli.csproj" />
+    <ProjectReference Include="..\..\src\DeedLog.Cli\DeedLog.Cli.csproj" Aliases="cli" />
   </ItemGroup>
 
 </Project>

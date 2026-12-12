@@ -48,15 +48,15 @@ public sealed class EntryAppenderTests : IDisposable
     public async Task Shutdown_finishes_the_entries_already_queued()
     {
         await _appender.StartAsync(CancellationToken.None);
-        _store.Gate = new TaskCompletionSource();
+        _store.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         var submissions = Enumerable.Range(0, 5).Select(i => Submit($"doc {i}")).ToList();
-        await _store.Entered.Task;
+        await _store.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var stopping = _appender.StopAsync(CancellationToken.None);
         _store.Gate.SetResult();
-        await stopping;
+        await stopping.WaitAsync(TimeSpan.FromSeconds(5));
 
-        var receipts = await Task.WhenAll(submissions);
+        var receipts = await Task.WhenAll(submissions).WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal([0L, 1, 2, 3, 4], receipts.Select(r => r.LeafIndex).Order());
         Assert.Equal(5, _log.Size);
         Assert.Equal(5, _store.Rows.Count);
