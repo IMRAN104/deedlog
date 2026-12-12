@@ -78,16 +78,36 @@ internal static class Files
         return value ?? throw new JsonException($"{path} is empty");
     }
 
+    public static string ResolveFilePath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            throw new ArgumentException("file path must not be empty");
+        }
+
+        if (Path.EndsInDirectorySeparator(path) || Path.GetFileName(path) is "" or "." or "..")
+        {
+            throw new ArgumentException($"'{path}' is not a file path");
+        }
+
+        var full = Path.GetFullPath(path);
+        var directory = Path.GetDirectoryName(full);
+        var fileName = Path.GetFileName(full);
+        if (string.IsNullOrEmpty(directory) || string.IsNullOrEmpty(fileName) || Directory.Exists(full))
+        {
+            throw new ArgumentException($"'{path}' is not a file path");
+        }
+
+        return full;
+    }
+
     // Written to a temporary file and renamed over the old one, so a crash part way through never
     // leaves a truncated tree head behind.
     public static void WriteJson<T>(string path, T value)
     {
-        var full = Path.GetFullPath(path);
-        var directory = Path.GetDirectoryName(full);
-        if (!string.IsNullOrEmpty(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
+        var full = ResolveFilePath(path);
+        var directory = Path.GetDirectoryName(full)!;
+        Directory.CreateDirectory(directory);
         var temp = full + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(value, DeedLogJson.Options) + "\n");
         File.Move(temp, full, overwrite: true);
@@ -97,12 +117,9 @@ internal static class Files
     // on it would not cover the next run's read.
     public static async Task<FileStream> LockAsync(string path, TimeSpan timeout)
     {
-        var full = Path.GetFullPath(path);
-        var directory = Path.GetDirectoryName(full);
-        if (!string.IsNullOrEmpty(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
+        var full = ResolveFilePath(path);
+        var directory = Path.GetDirectoryName(full)!;
+        Directory.CreateDirectory(directory);
         var deadline = DateTime.UtcNow + timeout;
         while (true)
         {

@@ -184,6 +184,35 @@ public sealed class CliTests : IDisposable
         Assert.Equal(honest.RootHash(), ReadHead(state).RootHash);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("{root}")]
+    [InlineData("{dir}")]
+    [InlineData("subdir/")]
+    [InlineData(".")]
+    [InlineData("..")]
+    public void Follow_rejects_invalid_state_path_before_locking_or_requesting(string stateArg)
+    {
+        var existingDir = Path.Combine(_dir, "existing-dir");
+        Directory.CreateDirectory(existingDir);
+        var state = stateArg
+            .Replace("{root}", Path.GetPathRoot(_dir)!)
+            .Replace("{dir}", existingDir);
+
+        using var stranger = TreeHeadSigner.Generate();
+        using var server = new StubLog();
+        server.Serve(TestTrees.Build(_leaves), 5, stranger);
+
+        var result = Run("follow", "--log", server.Url, "--key", _keyFile, "--state", state);
+
+        Assert.Equal(2, result.Exit);
+        Assert.DoesNotContain("Unhandled exception", result.Err);
+        Assert.Equal(0, server.RequestCount);
+        Assert.False(File.Exists(Path.Combine(_dir, ".lock")));
+        Assert.False(File.Exists(existingDir + ".lock"));
+    }
+
     [Fact]
     public async Task LockAsync_waits_for_holder_and_times_out_when_held()
     {

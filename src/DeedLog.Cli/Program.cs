@@ -93,12 +93,21 @@ static async Task<int> Follow(Args a)
     {
         throw new UsageException("--log must be an http or https URL");
     }
-    var key = Files.ReadPublicKey(a.Required("key"));
     var statePath = a.Required("state");
+    string stateFullPath;
+    try
+    {
+        stateFullPath = Files.ResolveFilePath(statePath);
+    }
+    catch (ArgumentException)
+    {
+        throw new UsageException("--state must be a file path");
+    }
+    var key = Files.ReadPublicKey(a.Required("key"));
 
     // Overlapping runs (a slow cron job and the next one) take turns, so neither can verify against
     // a head the other has already moved past and then save an older one over it.
-    using var stateLock = await Files.LockAsync(statePath + ".lock", TimeSpan.FromSeconds(60));
+    using var stateLock = await Files.LockAsync(stateFullPath + ".lock", TimeSpan.FromSeconds(60));
 
     using var http = new HttpClient { BaseAddress = baseUrl, Timeout = TimeSpan.FromSeconds(10) };
     var latest = await http.GetFromJsonAsync<SignedTreeHead>("sth", DeedLogJson.Options)
