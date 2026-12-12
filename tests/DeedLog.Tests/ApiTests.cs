@@ -149,6 +149,46 @@ public sealed class ApiTests : IDisposable
         await AssertProblemAsync(response, HttpStatusCode.BadRequest);
     }
 
+    [Theory]
+    [InlineData("text/plain")]
+    [InlineData("application/x-www-form-urlencoded")]
+    [InlineData("text/vnd.deedlog+json")]
+    [InlineData(null)]
+    public async Task Non_json_content_types_return_415_and_leave_tree_unchanged(string? mediaType)
+    {
+        await using var app = StartApi();
+        var http = app.CreateClient();
+        var payload = JsonSerializer.Serialize(new { documentHash = Hex.Encode(TestTrees.HashOf("cross-origin")) });
+        using var content = new ByteArrayContent(Encoding.UTF8.GetBytes(payload));
+        if (mediaType is not null)
+        {
+            content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(mediaType);
+        }
+
+        var response = await http.PostAsync("/entries", content);
+
+        await AssertProblemAsync(response, HttpStatusCode.UnsupportedMediaType);
+        var head = (await http.GetFromJsonAsync<SignedTreeHead>("/sth", DeedLogJson.Options))!;
+        Assert.Equal(0, head.TreeSize);
+    }
+
+    [Theory]
+    [InlineData("application/json")]
+    [InlineData("application/vnd.deedlog+json")]
+    public async Task Json_and_plus_json_content_types_are_accepted(string mediaType)
+    {
+        await using var app = StartApi();
+        var http = app.CreateClient();
+        var payload = JsonSerializer.Serialize(new { documentHash = Hex.Encode(TestTrees.HashOf(mediaType)) });
+        using var content = new StringContent(payload, Encoding.UTF8, mediaType);
+
+        var response = await http.PostAsync("/entries", content);
+
+        response.EnsureSuccessStatusCode();
+        var receipt = (await response.Content.ReadFromJsonAsync<Receipt>(DeedLogJson.Options))!;
+        Assert.Equal(0, receipt.LeafIndex);
+    }
+
     [Fact]
     public async Task Oversize_submission_returns_413_problem()
     {

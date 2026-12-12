@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using DeedLog.Api;
 using DeedLog.Api.Storage;
 using DeedLog.Core;
+using Microsoft.Net.Http.Headers;
 
 const int MaxRequestBodyBytes = 256 * 1024;
 
@@ -50,6 +51,13 @@ app.Logger.LogInformation(
 
 app.MapPost("/entries", async (HttpContext http, EntryAppender appender, ILogger<Program> logger, CancellationToken ct) =>
 {
+    if (!IsJsonContentType(http.Request.ContentType))
+    {
+        return Results.Problem(
+            "Content-Type must be application/json",
+            statusCode: StatusCodes.Status415UnsupportedMediaType);
+    }
+
     if (http.Request.ContentLength > MaxRequestBodyBytes)
     {
         return Results.Problem(
@@ -154,6 +162,21 @@ app.MapGet("/proof/consistency", (long from, long? to, TransparencyLog log) =>
 });
 
 app.Run();
+
+static bool IsJsonContentType(string? contentType)
+{
+    if (!MediaTypeHeaderValue.TryParse(contentType, out var mediaType))
+    {
+        return false;
+    }
+    if (!mediaType.Type.Equals("application", StringComparison.OrdinalIgnoreCase))
+    {
+        return false;
+    }
+    return mediaType.SubType.Equals("json", StringComparison.OrdinalIgnoreCase) ||
+        (mediaType.Suffix.Equals("json", StringComparison.OrdinalIgnoreCase) &&
+         mediaType.SubTypeWithoutSuffix.Length > 0);
+}
 
 internal sealed record SubmitEntry(string? DocumentHash, Dictionary<string, string>? Metadata);
 
