@@ -212,6 +212,30 @@ public sealed class ApiTests : IDisposable
         await AssertProblemAsync(chunked, HttpStatusCode.RequestEntityTooLarge);
     }
 
+    [Fact]
+    public async Task Oversize_chunked_submission_over_kestrel_returns_413_problem()
+    {
+        await using var app = StartApi(environment: "Production");
+        app.UseKestrel(options => options.Listen(IPAddress.Loopback, 0));
+        app.StartServer();
+        using var handler = new SocketsHttpHandler { UseProxy = false };
+        using var http = new HttpClient(handler) { BaseAddress = app.ClientOptions.BaseAddress };
+        var oversized = JsonSerializer.Serialize(new
+        {
+            documentHash = "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03",
+            metadata = new Dictionary<string, string> { ["pad"] = new('a', 260 * 1024) },
+        });
+
+        using var stream = new NonSeekableReadStream(Encoding.UTF8.GetBytes(oversized));
+        using var streamedContent = new StreamContent(stream);
+        streamedContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+        using var chunkedRequest = new HttpRequestMessage(HttpMethod.Post, "/entries") { Content = streamedContent };
+        chunkedRequest.Headers.TransferEncodingChunked = true;
+
+        var response = await http.SendAsync(chunkedRequest);
+        await AssertProblemAsync(response, HttpStatusCode.RequestEntityTooLarge);
+    }
+
     [Theory]
     [InlineData("/proof/inclusion?index=1&size=1")]
     [InlineData("/proof/inclusion?index=0&size=2")]
@@ -303,9 +327,13 @@ public sealed class ApiTests : IDisposable
         Assert.False(string.IsNullOrWhiteSpace(problem.RootElement.GetProperty("detail").GetString()));
     }
 
-    private WebApplicationFactory<Program> StartApi(ILeafStore? store = null) =>
+    private WebApplicationFactory<Program> StartApi(ILeafStore? store = null, string? environment = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
+            if (environment is not null)
+            {
+                b.UseEnvironment(environment);
+            }
             b.UseSetting("DeedLog:DatabasePath", Path.Combine(_dataDir, "deedlog.db"));
             b.UseSetting("DeedLog:KeyPath", Path.Combine(_dataDir, "log.key"));
             if (store is not null)

@@ -67,16 +67,31 @@ app.MapPost("/entries", async (HttpContext http, EntryAppender appender, ILogger
 
     using var buffer = new MemoryStream();
     var chunk = new byte[8192];
-    int read;
-    while ((read = await http.Request.Body.ReadAsync(chunk, ct)) > 0)
+    try
     {
-        if (buffer.Length + read > MaxRequestBodyBytes)
+        int read;
+        while ((read = await http.Request.Body.ReadAsync(chunk, ct)) > 0)
         {
-            return Results.Problem(
-                $"request body must not exceed {MaxRequestBodyBytes} bytes",
-                statusCode: StatusCodes.Status413PayloadTooLarge);
+            if (buffer.Length + read > MaxRequestBodyBytes)
+            {
+                return Results.Problem(
+                    $"request body must not exceed {MaxRequestBodyBytes} bytes",
+                    statusCode: StatusCodes.Status413PayloadTooLarge);
+            }
+            buffer.Write(chunk, 0, read);
         }
-        buffer.Write(chunk, 0, read);
+    }
+    catch (BadHttpRequestException e) when (e.StatusCode == StatusCodes.Status413PayloadTooLarge)
+    {
+        return Results.Problem(
+            $"request body must not exceed {MaxRequestBodyBytes} bytes",
+            statusCode: StatusCodes.Status413PayloadTooLarge);
+    }
+    catch (BadHttpRequestException e) when (e.StatusCode == StatusCodes.Status400BadRequest)
+    {
+        return Results.Problem(
+            "request body could not be read",
+            statusCode: StatusCodes.Status400BadRequest);
     }
 
     if (buffer.Length == 0)
