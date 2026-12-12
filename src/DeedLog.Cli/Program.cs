@@ -3,6 +3,10 @@ using System.Text.Json;
 using DeedLog.Cli;
 using DeedLog.Core;
 
+const int ExitOk = 0;
+const int ExitFailed = 1;
+const int ExitBadInput = 2;
+
 const string Usage = """
     usage:
       deedlog verify <receipt.json> --key <public-key> [--document <file>]
@@ -14,10 +18,15 @@ const string Usage = """
     exit codes: 0 verified, 1 verification failed, 2 bad input
     """;
 
-if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
+if (args.Length == 0)
+{
+    Console.Error.WriteLine(Usage);
+    return ExitBadInput;
+}
+if (args[0] is "-h" or "--help" or "help")
 {
     Console.WriteLine(Usage);
-    return args.Length == 0 ? 2 : 0;
+    return ExitOk;
 }
 
 var rest = args.Skip(1);
@@ -36,19 +45,19 @@ try
 catch (HelpRequested)
 {
     Console.WriteLine(Usage);
-    return 0;
+    return ExitOk;
 }
 catch (UsageException e)
 {
     Console.Error.WriteLine($"error: {e.Message}");
     Console.Error.WriteLine();
     Console.Error.WriteLine(Usage);
-    return 2;
+    return ExitBadInput;
 }
-catch (Exception e) when (e is IOException or JsonException or FormatException or HttpRequestException or UnauthorizedAccessException or TaskCanceledException or ArgumentException)
+catch (Exception e) when (e is IOException or JsonException or FormatException or HttpRequestException or UnauthorizedAccessException or OperationCanceledException or ArgumentException)
 {
     Console.Error.WriteLine($"error: {e.Message}");
-    return 2;
+    return ExitBadInput;
 }
 
 static int Verify(Args a)
@@ -105,11 +114,14 @@ static async Task<int> Follow(Args a)
     }
     var key = Files.ReadPublicKey(a.Required("key"));
 
+    var lockTimeout = TimeSpan.FromSeconds(60);
+    var httpTimeout = TimeSpan.FromSeconds(10);
+
     // Overlapping runs (a slow cron job and the next one) take turns, so neither can verify against
     // a head the other has already moved past and then save an older one over it.
-    using var stateLock = await Files.LockAsync(stateFullPath + ".lock", TimeSpan.FromSeconds(60));
+    using var stateLock = await Files.LockAsync(stateFullPath + ".lock", lockTimeout);
 
-    using var http = new HttpClient { BaseAddress = baseUrl, Timeout = TimeSpan.FromSeconds(10) };
+    using var http = new HttpClient { BaseAddress = baseUrl, Timeout = httpTimeout };
     var latest = await http.GetFromJsonAsync<SignedTreeHead>("sth", DeedLogJson.Options)
         ?? throw new JsonException("log returned an empty tree head");
 
@@ -155,7 +167,7 @@ static int Hash(Args a)
 {
     var path = a.Positional(0, "file");
     Console.WriteLine(Hex.Encode(Files.Sha256(path)));
-    return 0;
+    return ExitOk;
 }
 
 static int Report(CheckResult result)
@@ -163,8 +175,8 @@ static int Report(CheckResult result)
     if (result.Ok)
     {
         Console.WriteLine($"OK: {result.Message}");
-        return 0;
+        return ExitOk;
     }
     Console.WriteLine($"FAIL: {result.Message}");
-    return 1;
+    return ExitFailed;
 }

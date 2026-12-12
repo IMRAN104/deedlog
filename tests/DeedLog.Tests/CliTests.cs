@@ -123,11 +123,44 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public void No_args_writes_usage_to_stderr_and_exits_with_2()
+    {
+        var result = Run();
+
+        Assert.Equal(2, result.Exit);
+        Assert.Equal("", result.Out);
+        Assert.Contains("usage:", result.Err);
+        Assert.DoesNotContain("Unhandled exception", result.Err);
+    }
+
+    [Fact]
     public void Public_key_must_be_a_string()
     {
         var key = Write("bad.pub", """{"publicKey": 123}""");
 
         Assert.Equal(2, Run("verify", _receipt, "--key", key).Exit);
+    }
+
+    [Theory]
+    [InlineData("RSA")]
+    [InlineData("ed25519")]
+    public void Public_key_rejects_unsupported_algorithm(string algorithm)
+    {
+        var key = Write("bad-alg.pub", JsonSerializer.Serialize(new { algorithm, publicKey = Convert.ToBase64String(_signer.PublicKey) }));
+
+        var result = Run("verify", _receipt, "--key", key);
+        Assert.Equal(2, result.Exit);
+        Assert.DoesNotContain("Unhandled exception", result.Err);
+    }
+
+    [Fact]
+    public void Public_key_rejects_non_string_algorithm()
+    {
+        var key = Write("bad-alg-type.pub", $$"""{"algorithm": 123, "publicKey": "{{Convert.ToBase64String(_signer.PublicKey)}}"}""");
+
+        var result = Run("verify", _receipt, "--key", key);
+        Assert.Equal(2, result.Exit);
+        Assert.DoesNotContain("Unhandled exception", result.Err);
     }
 
     [Fact]

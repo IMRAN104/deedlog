@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using DeedLog.Core;
@@ -72,6 +73,9 @@ internal sealed class Args
 
 internal static class Files
 {
+    private const int Ed25519PublicKeySize = 32;
+    private static readonly TimeSpan LockPollDelay = TimeSpan.FromMilliseconds(100);
+
     public static T ReadJson<T>(string path)
     {
         var value = JsonSerializer.Deserialize<T>(File.ReadAllText(path), DeedLogJson.Options);
@@ -101,16 +105,37 @@ internal static class Files
         return full;
     }
 
-    // Written to a temporary file and renamed over the old one, so a crash part way through never
-    // leaves a truncated tree head behind.
+    // Written to a unique temporary file and renamed over the old one, so a process crash part way
+    // through never leaves a truncated tree head behind (not fsynced against power loss).
     public static void WriteJson<T>(string path, T value)
     {
         var full = ResolveFilePath(path);
         var directory = Path.GetDirectoryName(full)!;
         Directory.CreateDirectory(directory);
-        var temp = full + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(value, DeedLogJson.Options) + "\n");
-        File.Move(temp, full, overwrite: true);
+        var temp = $"{full}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var writer = new StreamWriter(stream))
+            {
+                writer.Write(JsonSerializer.Serialize(value, DeedLogJson.Options) + "\n");
+            }
+            File.Move(temp, full, overwrite: true);
+        }
+        catch
+        {
+            if (File.Exists(temp))
+            {
+                try
+                {
+                    File.Delete(temp);
+                }
+                catch (IOException)
+                {
+                }
+            }
+            throw;
+        }
     }
 
     // An exclusive handle on a side file. The state file itself is replaced by a rename, so a lock
@@ -120,16 +145,16 @@ internal static class Files
         var full = ResolveFilePath(path);
         var directory = Path.GetDirectoryName(full)!;
         Directory.CreateDirectory(directory);
-        var deadline = DateTime.UtcNow + timeout;
+        var started = Stopwatch.GetTimestamp();
         while (true)
         {
             try
             {
                 return new FileStream(full, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             }
-            catch (IOException) when (DateTime.UtcNow < deadline)
+            catch (IOException) when (Stopwatch.GetElapsedTime(started) < timeout)
             {
-                await Task.Delay(100);
+                await Task.Delay(LockPollDelay);
             }
             catch (IOException)
             {
@@ -156,13 +181,19 @@ internal static class Files
             {
                 throw new FormatException($"{path} has no publicKey string");
             }
+            if (json.RootElement.TryGetProperty("algorithm", out var algorithm)
+                && (algorithm.ValueKind != JsonValueKind.String
+                    || !string.Equals(algorithm.GetString(), TreeHeadSigner.AlgorithmName, StringComparison.Ordinal)))
+            {
+                throw new FormatException($"{path} specifies unsupported algorithm; expected {TreeHeadSigner.AlgorithmName}");
+            }
             text = property.GetString()!;
         }
 
         var key = Convert.FromBase64String(text);
-        if (key.Length != 32)
+        if (key.Length != Ed25519PublicKeySize)
         {
-            throw new FormatException($"{path} does not hold a 32 byte Ed25519 public key");
+            throw new FormatException($"{path} does not hold a {Ed25519PublicKeySize} byte {TreeHeadSigner.AlgorithmName} public key");
         }
         return key;
     }
