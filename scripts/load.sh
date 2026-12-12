@@ -15,11 +15,13 @@ LOG=http://127.0.0.1:$PORT
 OUT=demo-out/load
 DB=$OUT/deedlog.db
 
+http_curl() { curl --max-time 5 "$@"; }
+
 "$DOTNET" build -c Release -v quiet -nologo >/dev/null
 rm -rf "$OUT"
 mkdir -p "$OUT/receipts"
 
-if curl -s -o /dev/null "$LOG/sth" 2>/dev/null; then
+if http_curl -s -o /dev/null "$LOG/sth" 2>/dev/null; then
   echo "something already answers on $LOG, stop it or set PORT" >&2
   exit 2
 fi
@@ -30,7 +32,7 @@ trap 'kill $api_pid 2>/dev/null || true' EXIT
 up=0
 for _ in $(seq 1 50); do
   kill -0 "$api_pid" 2>/dev/null || break
-  size=$(curl -sf "$LOG/sth" 2>/dev/null | jq -e .treeSize) && { up=1; break; }
+  size=$(http_curl -sf "$LOG/sth" 2>/dev/null | jq -e .treeSize) && { up=1; break; }
   sleep 0.2
 done
 if [[ $up -ne 1 ]]; then
@@ -41,13 +43,13 @@ if [[ $size -ne 0 ]]; then
   echo "the log on $LOG has tree size $size, expected a fresh one" >&2
   exit 2
 fi
-curl -sf "$LOG/public-key" >"$OUT/log.pub"
+http_curl -sf "$LOG/public-key" >"$OUT/log.pub"
 
 # One curl config with N requests, so the timing is not swamped by starting N processes.
 for i in $(seq 0 $((N - 1))); do
   hash=$(printf '%064x' "$i")
   [[ $i -gt 0 ]] && echo next
-  printf 'url = "%s/entries"\nfail\nheader = "content-type: application/json"\ndata = "{\\"documentHash\\":\\"%s\\",\\"metadata\\":{\\"n\\":\\"%s\\"}}"\noutput = "%s/receipts/%s.json"\n' \
+  printf 'url = "%s/entries"\nfail\nmax-time = 10\nheader = "content-type: application/json"\ndata = "{\\"documentHash\\":\\"%s\\",\\"metadata\\":{\\"n\\":\\"%s\\"}}"\noutput = "%s/receipts/%s.json"\n' \
     "$LOG" "$hash" "$i" "$OUT" "$i"
 done >"$OUT/requests.curl"
 
@@ -69,9 +71,9 @@ echo "receipts returned:   $returned"
 echo "distinct indices:    $indices"
 echo "distinct tree heads: $(jq -r .size "$OUT/results.jsonl" | sort -n | uniq | wc -l) (one per writer batch)"
 echo "leaves table:        $(sqlite3 "$DB" 'SELECT COUNT(*) || " rows, index " || MIN(leaf_index) || ".." || MAX(leaf_index) FROM leaves')"
-echo "final tree size:     $(curl -sf "$LOG/sth" | jq .treeSize)"
-echo "inclusion proof for leaf 0:  $(curl -sf "$LOG/proof/inclusion?index=0" | jq '.proof | length') hashes"
-echo "consistency proof 1 -> $N: $(curl -sf "$LOG/proof/consistency?from=1" | jq '.proof | length') hashes"
+echo "final tree size:     $(http_curl -sf "$LOG/sth" | jq .treeSize)"
+echo "inclusion proof for leaf 0:  $(http_curl -sf "$LOG/proof/inclusion?index=0" | jq '.proof | length') hashes"
+echo "consistency proof 1 -> $N: $(http_curl -sf "$LOG/proof/consistency?from=1" | jq '.proof | length') hashes"
 
 failed=0
 for i in 0 1 $((N / 3)) $((N / 2)) $((N - 1)); do

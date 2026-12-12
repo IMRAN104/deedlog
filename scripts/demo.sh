@@ -15,10 +15,11 @@ DB=$OUT/data/deedlog.db
 
 step() { printf '\n== %s\n' "$*"; }
 deedlog() { "$DOTNET" src/DeedLog.Cli/bin/Release/net10.0/deedlog.dll "$@"; }
+http_curl() { curl --max-time 5 "$@"; }
 
 api_pid=""
 start_api() { # expected tree size once up
-  if curl -s -o /dev/null "$LOG/sth" 2>/dev/null; then
+  if http_curl -s -o /dev/null "$LOG/sth" 2>/dev/null; then
     echo "something already answers on $LOG, stop it or set PORT" >&2
     exit 2
   fi
@@ -31,7 +32,7 @@ start_api() { # expected tree size once up
       echo "api exited, see $OUT/api.log" >&2
       exit 2
     fi
-    if size=$(curl -sf "$LOG/sth" 2>/dev/null | jq -e .treeSize); then
+    if size=$(http_curl -sf "$LOG/sth" 2>/dev/null | jq -e .treeSize); then
       [[ $size -eq $1 ]] && return 0
       echo "the log on $LOG has tree size $size, expected $1" >&2
       exit 2
@@ -53,7 +54,7 @@ trap stop_api EXIT
 submit() { # file, kind
   local hash
   hash=$(deedlog hash "$1")
-  curl -sf -X POST "$LOG/entries" -H 'content-type: application/json' \
+  http_curl -sf -X POST "$LOG/entries" -H 'content-type: application/json' \
     -d "{\"documentHash\":\"$hash\",\"metadata\":{\"name\":\"$(basename "$1")\",\"kind\":\"$2\"}}"
 }
 
@@ -64,7 +65,7 @@ mkdir -p "$OUT/docs" "$OUT/receipts"
 
 step "start the log"
 start_api 0
-curl -sf "$LOG/public-key" >"$OUT/log.pub"
+http_curl -sf "$LOG/public-key" >"$OUT/log.pub"
 echo "public key: $(jq -r .publicKey "$OUT/log.pub")"
 
 step "submit three documents"
@@ -83,10 +84,17 @@ deedlog verify "$OUT/receipts/2.json" --key "$OUT/log.pub" --document "$OUT/docs
 
 step "an edited report no longer matches its receipt"
 sed 's/no conflicts found/one conflict found/' "$OUT/docs/report-vr-0815.txt" >"$OUT/docs/report-vr-0815-edited.txt"
-deedlog verify "$OUT/receipts/2.json" --key "$OUT/log.pub" --document "$OUT/docs/report-vr-0815-edited.txt" || true
+set +e
+deedlog verify "$OUT/receipts/2.json" --key "$OUT/log.pub" --document "$OUT/docs/report-vr-0815-edited.txt"
+edited_exit=$?
+set -e
+if [[ $edited_exit -ne 1 ]]; then
+  echo "expected edited document verify to exit 1, got $edited_exit" >&2
+  exit 1
+fi
 
 step "a client remembers the tree head it has seen"
-curl -sf "$LOG/sth" >"$OUT/old-sth.json"
+http_curl -sf "$LOG/sth" >"$OUT/old-sth.json"
 deedlog follow --log "$LOG" --key "$OUT/log.pub" --state "$OUT/client-state.json"
 
 step "someone with database access swaps the document hash in leaf 1 (the KYC file)"
@@ -100,10 +108,10 @@ step "the log restarts on the edited table and keeps accepting documents"
 start_api 3
 echo "Lease agreement, Gulshan flat 4B, 2 years." >"$OUT/docs/lease-4b.txt"
 submit "$OUT/docs/lease-4b.txt" lease | jq -r '"leaf \(.leafIndex)  \(.entry.metadata.name)  tree size \(.treeHead.treeSize)"'
-curl -sf "$LOG/sth" >"$OUT/new-sth.json"
+http_curl -sf "$LOG/sth" >"$OUT/new-sth.json"
 from=$(jq .treeSize "$OUT/old-sth.json")
 to=$(jq .treeSize "$OUT/new-sth.json")
-curl -sf "$LOG/proof/consistency?from=$from&to=$to" >"$OUT/proof.json"
+http_curl -sf "$LOG/proof/consistency?from=$from&to=$to" >"$OUT/proof.json"
 echo "old root $(jq -r .rootHash "$OUT/old-sth.json") at size $from"
 echo "new root $(jq -r .rootHash "$OUT/new-sth.json") at size $to"
 
