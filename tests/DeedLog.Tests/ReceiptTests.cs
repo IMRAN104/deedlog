@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using DeedLog.Core;
@@ -8,8 +6,6 @@ namespace DeedLog.Tests;
 
 public class ReceiptTests
 {
-    private static readonly DateTimeOffset Now = new(2026, 12, 1, 9, 30, 0, TimeSpan.Zero);
-
     [Fact]
     public void Leaf_bytes_do_not_depend_on_metadata_order()
     {
@@ -56,7 +52,7 @@ public class ReceiptTests
             .Select(i => Entry(new() { ["n"] = i.ToString() }, submittedAt: i))
             .ToList();
         var tree = TestTrees.Build(entries.Select(e => e.LeafHash()));
-        var head = signer.Sign(tree.Size, tree.RootHash(), Now);
+        var head = signer.Sign(tree.Size, tree.RootHash(), TestTrees.Now);
 
         for (var i = 0; i < entries.Count; i++)
         {
@@ -89,7 +85,7 @@ public class ReceiptTests
             LeafIndex = 1,
             Entry = entry,
             InclusionProof = tree.InclusionProof(1, 3),
-            TreeHead = signer.Sign(3, tree.RootHash(), Now),
+            TreeHead = signer.Sign(3, tree.RootHash(), TestTrees.Now),
         };
 
         var json = JsonSerializer.Serialize(receipt, DeedLogJson.Options);
@@ -130,12 +126,29 @@ public class ReceiptTests
     }
 
     [Fact]
-    public void Hex_fields_must_be_strings()
+    public void Hex_fields_reject_non_strings_invalid_hex_and_non_arrays()
     {
         var (json, _) = SignedReceiptJson();
         json["treeHead"]!["rootHash"] = 123;
-
         Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<Receipt>(json.ToJsonString(), DeedLogJson.Options));
+
+        var (badHex, _) = SignedReceiptJson();
+        badHex["treeHead"]!["rootHash"] = "not-hex!";
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<Receipt>(badHex.ToJsonString(), DeedLogJson.Options));
+
+        var (nonArray, _) = SignedReceiptJson();
+        nonArray["inclusionProof"] = "not-an-array";
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<Receipt>(nonArray.ToJsonString(), DeedLogJson.Options));
+    }
+
+    [Fact]
+    public void ToLeafData_rejects_wrong_hash_length_and_oversize_key()
+    {
+        var badHash = Entry([]) with { DocumentHash = new byte[MerkleHash.Size - 1] };
+        Assert.Throws<InvalidOperationException>(() => badHash.ToLeafData());
+
+        var hugeKey = Entry(new() { [new string('k', ushort.MaxValue + 1)] = "v" });
+        Assert.Throws<InvalidOperationException>(() => hugeKey.ToLeafData());
     }
 
     [Theory]
@@ -162,13 +175,14 @@ public class ReceiptTests
         }
     }
 
-    [Fact]
-    public void Timestamps_outside_the_calendar_do_not_crash_the_check()
+    [Theory]
+    [InlineData(long.MaxValue)]
+    [InlineData(long.MinValue)]
+    public void Timestamps_outside_the_calendar_do_not_crash_the_check(long stamp)
     {
         using var signer = TreeHeadSigner.Generate();
         var entry = Entry(new() { ["kind"] = "deed" });
         var root = entry.LeafHash();
-        var stamp = long.MaxValue;
         var head = new SignedTreeHead
         {
             TreeSize = 1,
@@ -194,14 +208,14 @@ public class ReceiptTests
             LeafIndex = 1,
             Entry = entry,
             InclusionProof = tree.InclusionProof(1, 2),
-            TreeHead = signer.Sign(2, tree.RootHash(), Now),
+            TreeHead = signer.Sign(2, tree.RootHash(), TestTrees.Now),
         };
         return (JsonSerializer.SerializeToNode(receipt, DeedLogJson.Options)!.AsObject(), signer.PublicKey);
     }
 
     private static LogEntry Entry(Dictionary<string, string> metadata, long submittedAt = 1_764_581_400_000) => new()
     {
-        DocumentHash = SHA256.HashData(Encoding.UTF8.GetBytes("deed of sale, plot 17")),
+        DocumentHash = TestTrees.HashOf("deed of sale, plot 17"),
         SubmittedAt = submittedAt,
         Metadata = metadata,
     };

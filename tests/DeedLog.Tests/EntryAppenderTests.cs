@@ -1,8 +1,5 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Threading.Channels;
 using DeedLog.Api;
-using DeedLog.Api.Storage;
 using DeedLog.Core;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -13,7 +10,7 @@ public sealed class EntryAppenderTests : IDisposable
 {
     private readonly TreeHeadSigner _signer = TreeHeadSigner.Generate();
     private readonly TransparencyLog _log;
-    private readonly FakeStore _store = new();
+    private readonly InMemoryLeafStore _store = new();
     private readonly FakeLifetime _lifetime = new();
     private readonly EntryAppender _appender;
 
@@ -48,18 +45,72 @@ public sealed class EntryAppenderTests : IDisposable
     public async Task Shutdown_finishes_the_entries_already_queued()
     {
         await _appender.StartAsync(CancellationToken.None);
-        _store.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _store.Gate = gate;
 
-        var submissions = Enumerable.Range(0, 5).Select(i => Submit($"doc {i}")).ToList();
+        var first = Submit("doc 0");
         await _store.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var rest = Enumerable.Range(1, 4).Select(i => Submit($"doc {i}")).ToList();
         var stopping = _appender.StopAsync(CancellationToken.None);
-        _store.Gate.SetResult();
+        _store.Gate = null;
+        gate.SetResult();
         await stopping.WaitAsync(TimeSpan.FromSeconds(5));
 
-        var receipts = await Task.WhenAll(submissions).WaitAsync(TimeSpan.FromSeconds(5));
+        var receipts = await Task.WhenAll(rest.Prepend(first)).WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal([0L, 1, 2, 3, 4], receipts.Select(r => r.LeafIndex).Order());
         Assert.Equal(5, _log.Size);
         Assert.Equal(5, _store.Rows.Count);
+        Assert.Equal(5, _store.BatchSizes.Sum());
+    }
+
+    [Fact]
+    public async Task Batching_caps_each_commit_at_256_and_partitions_all_submissions()
+    {
+        await _appender.StartAsync(CancellationToken.None);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _store.Gate = gate;
+
+        var first = Submit("doc 0");
+        await _store.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // While batch 1 is paused in storage, queue 300 more entries so the next drain exceeds 256.
+        var queued = Enumerable.Range(1, 300).Select(i => Submit($"doc {i}")).ToList();
+        _store.Gate = null;
+        gate.SetResult();
+
+        var receipts = await Task.WhenAll(queued.Prepend(first)).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(Enumerable.Range(0, 301).Select(i => (long)i), receipts.Select(r => r.LeafIndex).Order());
+        Assert.Equal(301, _store.BatchSizes.Sum());
+        Assert.All(_store.BatchSizes, size => Assert.InRange(size, 1, 256));
+        Assert.Contains(256, _store.BatchSizes);
+
+        await _appender.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task SubmitAsync_honors_cancellation_token()
+    {
+        await _appender.StartAsync(CancellationToken.None);
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            _appender.SubmitAsync(TestTrees.HashOf("pre-cancelled"), new Dictionary<string, string>(), cancelled.Token));
+        Assert.Equal(0, _log.Size);
+
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _store.Gate = gate;
+        using var inFlightCts = new CancellationTokenSource();
+        var pending = _appender.SubmitAsync(TestTrees.HashOf("cancelled-in-flight"), new Dictionary<string, string>(), inFlightCts.Token);
+        await _store.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        inFlightCts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(5)));
+
+        _store.Gate = null;
+        gate.SetResult();
+        await _appender.StopAsync(CancellationToken.None);
+        Assert.Equal(1, _log.Size);
     }
 
     [Fact]
@@ -89,6 +140,8 @@ public sealed class EntryAppenderTests : IDisposable
     public void TransparencyLog_rejects_second_load_after_empty_load_and_copies_public_key()
     {
         var log = new TransparencyLog(_signer, TimeProvider.System);
+        Assert.Throws<InvalidOperationException>(() => _ = log.CurrentHead);
+
         log.Load([]);
 
         Assert.Throws<InvalidOperationException>(() => log.Load([]));
@@ -124,7 +177,7 @@ public sealed class EntryAppenderTests : IDisposable
 
     private Task<Receipt> Submit(string document) =>
         _appender.SubmitAsync(
-            SHA256.HashData(Encoding.UTF8.GetBytes(document)),
+            TestTrees.HashOf(document),
             new Dictionary<string, string>(),
             CancellationToken.None);
 
@@ -132,44 +185,6 @@ public sealed class EntryAppenderTests : IDisposable
     {
         _appender.Dispose();
         _signer.Dispose();
-    }
-
-    private sealed class FakeStore : ILeafStore
-    {
-        public List<StoredLeaf> Rows { get; } = [];
-
-        public bool FailNext { get; set; }
-
-        public TaskCompletionSource? Gate { get; set; }
-
-        public Action? OnAfterAppend { get; set; }
-
-        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public Task InitializeAsync(CancellationToken ct = default) => Task.CompletedTask;
-
-        public Task<IReadOnlyList<StoredLeaf>> LoadAllAsync(CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<StoredLeaf>>(Rows.ToList());
-
-        public async Task AppendAsync(IReadOnlyList<StoredLeaf> leaves, CancellationToken ct = default)
-        {
-            Entered.TrySetResult();
-            if (Gate is { } gate)
-            {
-                await gate.Task;
-            }
-            if (FailNext)
-            {
-                FailNext = false;
-                throw new IOException("disk full");
-            }
-            if (leaves.Any(l => Rows.Exists(r => r.Index == l.Index)))
-            {
-                throw new InvalidOperationException("duplicate leaf index");
-            }
-            Rows.AddRange(leaves);
-            OnAfterAppend?.Invoke();
-        }
     }
 
     private sealed class FakeLifetime : IHostApplicationLifetime

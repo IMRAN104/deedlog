@@ -143,8 +143,13 @@ public class MerkleTreeTests
 
         Assert.False(ProofVerifier.VerifyInclusion(5, 5, leaves[0], [], tree.RootHash()));
         Assert.False(ProofVerifier.VerifyInclusion(-1, 5, leaves[0], [], tree.RootHash()));
+        Assert.Throws<ArgumentOutOfRangeException>(() => tree.InclusionProof(-1, 5));
         Assert.Throws<ArgumentOutOfRangeException>(() => tree.InclusionProof(5, 5));
         Assert.Throws<ArgumentOutOfRangeException>(() => tree.InclusionProof(0, 6));
+        Assert.Throws<ArgumentOutOfRangeException>(() => tree.RootHash(-1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => tree.ConsistencyProof(-1, 5));
+        Assert.Throws<ArgumentOutOfRangeException>(() => tree.ConsistencyProof(6, 5));
+        Assert.Throws<ArgumentOutOfRangeException>(() => tree.ConsistencyProof(0, 6));
     }
 
     [Fact]

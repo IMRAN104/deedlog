@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Runtime.Versioning;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using DeedLog.Api.Storage;
@@ -188,13 +187,63 @@ public sealed class ApiTests : IDisposable
     }
 
     [Fact]
+    public async Task Proof_endpoints_default_to_current_tree_size_and_handle_empty_tree()
+    {
+        await using var app = StartApi();
+        var http = app.CreateClient();
+        var key = await PublicKey(http);
+
+        var emptyHead = (await http.GetFromJsonAsync<SignedTreeHead>("/sth", DeedLogJson.Options))!;
+        Assert.Equal(0, emptyHead.TreeSize);
+        Assert.Equal(MerkleHash.Empty(), emptyHead.RootHash);
+        Assert.True(emptyHead.HasValidSignature(key));
+
+        var emptyConsistency = (await http.GetFromJsonAsync<ConsistencyProof>("/proof/consistency?from=0", DeedLogJson.Options))!;
+        Assert.Equal(0, emptyConsistency.From);
+        Assert.Equal(0, emptyConsistency.To);
+        Assert.Empty(emptyConsistency.Proof);
+
+        await AssertProblemAsync(await http.GetAsync("/proof/inclusion?index=0"), HttpStatusCode.BadRequest);
+
+        var submitted = new List<Receipt>();
+        for (var i = 0; i < 5; i++)
+        {
+            submitted.Add(await Submit(http, $"doc {i}"));
+        }
+
+        var head = (await http.GetFromJsonAsync<SignedTreeHead>("/sth", DeedLogJson.Options))!;
+        Assert.Equal(5, head.TreeSize);
+
+        using var inclusion = JsonDocument.Parse(await http.GetStringAsync("/proof/inclusion?index=2"));
+        Assert.Equal(2, inclusion.RootElement.GetProperty("leafIndex").GetInt64());
+        Assert.Equal(5, inclusion.RootElement.GetProperty("treeSize").GetInt64());
+        var inclusionPath = inclusion.RootElement.GetProperty("proof").EnumerateArray().Select(p => Hex.Decode(p.GetString()!)).ToList();
+        Assert.True(ProofVerifier.VerifyInclusion(2, 5, submitted[2].Entry.LeafHash(), inclusionPath, head.RootHash));
+
+        var consistency = (await http.GetFromJsonAsync<ConsistencyProof>("/proof/consistency?from=2", DeedLogJson.Options))!;
+        Assert.Equal(2, consistency.From);
+        Assert.Equal(5, consistency.To);
+        var check = LogChecks.VerifyExtension(submitted[1].TreeHead, head, consistency, key);
+        Assert.True(check.Ok, check.Message);
+    }
+
+    [Fact]
+    public async Task Startup_fails_fast_when_store_load_fails()
+    {
+        var store = new InMemoryLeafStore { FailLoad = true };
+        await using var app = StartApi(store);
+
+        await Assert.ThrowsAsync<IOException>(() => app.CreateClient().GetAsync("/sth"));
+    }
+
+    [Fact]
     public async Task Storage_failure_returns_503_problem_and_recovers_on_next_submission()
     {
-        var store = new FlakyStore { FailNext = true };
+        var store = new InMemoryLeafStore { FailNext = true };
         await using var app = StartApi(store);
         var http = app.CreateClient();
 
-        var hash = Hex.Encode(SHA256.HashData(Encoding.UTF8.GetBytes("failed doc")));
+        var hash = Hex.Encode(TestTrees.HashOf("failed doc"));
         var failed = await http.PostAsJsonAsync("/entries", new { documentHash = hash });
 
         await AssertProblemAsync(failed, HttpStatusCode.ServiceUnavailable);
@@ -229,7 +278,7 @@ public sealed class ApiTests : IDisposable
 
     private static async Task<Receipt> Submit(HttpClient http, string document)
     {
-        var hash = Hex.Encode(SHA256.HashData(Encoding.UTF8.GetBytes(document)));
+        var hash = Hex.Encode(TestTrees.HashOf(document));
         var response = await http.PostAsJsonAsync("/entries", new { documentHash = hash, metadata = new { name = document } });
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<Receipt>(DeedLogJson.Options))!;
@@ -238,6 +287,7 @@ public sealed class ApiTests : IDisposable
     private static async Task<byte[]> PublicKey(HttpClient http)
     {
         using var json = JsonDocument.Parse(await http.GetStringAsync("/public-key"));
+        Assert.Equal(TreeHeadSigner.AlgorithmName, json.RootElement.GetProperty("algorithm").GetString());
         return Convert.FromBase64String(json.RootElement.GetProperty("publicKey").GetString()!);
     }
 
@@ -247,29 +297,6 @@ public sealed class ApiTests : IDisposable
         if (Directory.Exists(_dataDir))
         {
             Directory.Delete(_dataDir, recursive: true);
-        }
-    }
-
-    private sealed class FlakyStore : ILeafStore
-    {
-        private readonly List<StoredLeaf> _rows = [];
-
-        public bool FailNext { get; set; }
-
-        public Task InitializeAsync(CancellationToken ct = default) => Task.CompletedTask;
-
-        public Task<IReadOnlyList<StoredLeaf>> LoadAllAsync(CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<StoredLeaf>>(_rows.ToList());
-
-        public Task AppendAsync(IReadOnlyList<StoredLeaf> leaves, CancellationToken ct = default)
-        {
-            if (FailNext)
-            {
-                FailNext = false;
-                throw new IOException("simulated disk failure");
-            }
-            _rows.AddRange(leaves);
-            return Task.CompletedTask;
         }
     }
 }

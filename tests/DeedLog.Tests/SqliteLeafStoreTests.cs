@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using DeedLog.Api.Storage;
 using DeedLog.Core;
 using Microsoft.Data.Sqlite;
@@ -75,11 +73,49 @@ public sealed class SqliteLeafStoreTests : IDisposable
         Assert.Equal(original.LeafHash, loaded[0].LeafHash);
     }
 
+    [Fact]
+    public async Task LoadAll_orders_leaves_by_index_even_when_inserted_out_of_order()
+    {
+        await _store.InitializeAsync();
+        var second = Leaf(1, "doc-1", 200, new() { ["order"] = "second" });
+        var first = Leaf(0, "doc-0", 100, new() { ["order"] = "first" });
+        await _store.AppendAsync([second]);
+        await _store.AppendAsync([first]);
+
+        var loaded = await _store.LoadAllAsync();
+
+        Assert.Equal([0L, 1L], loaded.Select(l => l.Index));
+        Assert.Equal(first.LeafHash, loaded[0].LeafHash);
+        Assert.Equal(second.LeafHash, loaded[1].LeafHash);
+    }
+
+    [Fact]
+    public async Task Initialize_twice_is_idempotent_and_intra_batch_duplicate_rolls_back()
+    {
+        await _store.InitializeAsync();
+        var first = Leaf(0, "doc-0", 100, []);
+        await _store.AppendAsync([first]);
+
+        await _store.InitializeAsync();
+        Assert.Single(await _store.LoadAllAsync());
+
+        var duplicateInSameBatch = new[]
+        {
+            Leaf(1, "doc-1", 200, []),
+            Leaf(1, "doc-1-dup", 200, []),
+        };
+        await Assert.ThrowsAsync<SqliteException>(() => _store.AppendAsync(duplicateInSameBatch));
+
+        var loaded = await _store.LoadAllAsync();
+        Assert.Single(loaded);
+        Assert.Equal(first.LeafHash, loaded[0].LeafHash);
+    }
+
     private static StoredLeaf Leaf(long index, string content, long submittedAt, Dictionary<string, string> metadata)
     {
         var entry = new LogEntry
         {
-            DocumentHash = SHA256.HashData(Encoding.UTF8.GetBytes(content)),
+            DocumentHash = TestTrees.HashOf(content),
             SubmittedAt = submittedAt,
             Metadata = metadata,
         };
