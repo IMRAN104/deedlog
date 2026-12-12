@@ -1,4 +1,3 @@
-using System.Threading.Channels;
 using DeedLog.Api;
 using DeedLog.Api.Storage;
 using DeedLog.Core;
@@ -20,6 +19,8 @@ var app = builder.Build();
 
 var store = app.Services.GetRequiredService<ILeafStore>();
 var log = app.Services.GetRequiredService<TransparencyLog>();
+// Startup is intentionally fail-fast: if the store cannot be opened or has corrupt rows, the
+// process exits rather than serving an empty or partial tree head.
 await store.InitializeAsync();
 var stored = await store.LoadAllAsync();
 
@@ -56,7 +57,7 @@ app.MapPost("/entries", async (SubmitEntry body, EntryAppender appender, Cancell
         var receipt = await appender.SubmitAsync(documentHash, body.Metadata ?? new Dictionary<string, string>(), ct);
         return Results.Ok(receipt);
     }
-    catch (ChannelClosedException)
+    catch (Exception e) when (e is not OperationCanceledException)
     {
         return Results.Problem("the log is not accepting entries right now", statusCode: StatusCodes.Status503ServiceUnavailable);
     }

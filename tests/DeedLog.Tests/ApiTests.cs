@@ -3,9 +3,12 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using DeedLog.Api.Storage;
 using DeedLog.Core;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace DeedLog.Tests;
 
@@ -152,11 +155,39 @@ public sealed class ApiTests : IDisposable
         Assert.Equal(HttpStatusCode.BadRequest, (await http.GetAsync(url)).StatusCode);
     }
 
-    private WebApplicationFactory<Program> StartApi() =>
+    [Fact]
+    public async Task Storage_failure_returns_503_problem_and_recovers_on_next_submission()
+    {
+        var store = new FlakyStore { FailNext = true };
+        await using var app = StartApi(store);
+        var http = app.CreateClient();
+
+        var hash = Hex.Encode(SHA256.HashData(Encoding.UTF8.GetBytes("failed doc")));
+        var failed = await http.PostAsJsonAsync("/entries", new { documentHash = hash });
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, failed.StatusCode);
+        Assert.Equal("application/problem+json", failed.Content.Headers.ContentType?.MediaType);
+        using var problem = JsonDocument.Parse(await failed.Content.ReadAsStringAsync());
+        Assert.Equal(503, problem.RootElement.GetProperty("status").GetInt32());
+        Assert.False(string.IsNullOrWhiteSpace(problem.RootElement.GetProperty("detail").GetString()));
+
+        var receipt = await Submit(http, "recovered doc");
+        Assert.Equal(0, receipt.LeafIndex);
+    }
+
+    private WebApplicationFactory<Program> StartApi(ILeafStore? store = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
             b.UseSetting("DeedLog:DatabasePath", Path.Combine(_dataDir, "deedlog.db"));
             b.UseSetting("DeedLog:KeyPath", Path.Combine(_dataDir, "log.key"));
+            if (store is not null)
+            {
+                b.ConfigureServices(services =>
+                {
+                    services.RemoveAll<ILeafStore>();
+                    services.AddSingleton(store);
+                });
+            }
         });
 
     private static async Task<Receipt> Submit(HttpClient http, string document)
@@ -179,6 +210,29 @@ public sealed class ApiTests : IDisposable
         if (Directory.Exists(_dataDir))
         {
             Directory.Delete(_dataDir, recursive: true);
+        }
+    }
+
+    private sealed class FlakyStore : ILeafStore
+    {
+        private readonly List<StoredLeaf> _rows = [];
+
+        public bool FailNext { get; set; }
+
+        public Task InitializeAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task<IReadOnlyList<StoredLeaf>> LoadAllAsync(CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<StoredLeaf>>(_rows.ToList());
+
+        public Task AppendAsync(IReadOnlyList<StoredLeaf> leaves, CancellationToken ct = default)
+        {
+            if (FailNext)
+            {
+                FailNext = false;
+                throw new IOException("simulated disk failure");
+            }
+            _rows.AddRange(leaves);
+            return Task.CompletedTask;
         }
     }
 }
