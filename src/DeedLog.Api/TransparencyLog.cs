@@ -9,7 +9,7 @@ namespace DeedLog.Api;
 public sealed class TransparencyLog(TreeHeadSigner signer, TimeProvider clock)
 {
     private readonly object _gate = new();
-    private readonly MerkleTree _tree = new();
+    private MerkleTree _tree = new();
     private SignedTreeHead? _head;
 
     private readonly byte[] _publicKey = signer.PublicKey;
@@ -42,11 +42,14 @@ public sealed class TransparencyLog(TreeHeadSigner signer, TimeProvider clock)
             {
                 throw new InvalidOperationException("log is already loaded");
             }
+            var loaded = new MerkleTree();
             foreach (var hash in leafHashes)
             {
-                _tree.Append(hash);
+                loaded.Append(hash);
             }
-            SignHead();
+            var head = signer.Sign(loaded.Size, loaded.RootHash(), clock.GetUtcNow());
+            _tree = loaded;
+            Volatile.Write(ref _head, head);
         }
     }
 

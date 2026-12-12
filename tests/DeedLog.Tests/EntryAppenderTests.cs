@@ -152,6 +152,27 @@ public sealed class EntryAppenderTests : IDisposable
     }
 
     [Fact]
+    public void TransparencyLog_failed_load_leaves_tree_empty_so_retry_does_not_duplicate_prefix()
+    {
+        var log = new TransparencyLog(_signer, TimeProvider.System);
+        var leaf0 = TestTrees.HashOf("leaf 0");
+        var leaf1 = TestTrees.HashOf("leaf 1");
+
+        Assert.Throws<ArgumentException>(() => log.Load([leaf0, new byte[MerkleHash.Size - 1]]));
+        Assert.Equal(0, log.Size);
+        Assert.Throws<InvalidOperationException>(() => _ = log.CurrentHead);
+
+        log.Load([leaf0, leaf1]);
+
+        var expected = new MerkleTree();
+        expected.Append(leaf0);
+        expected.Append(leaf1);
+        Assert.Equal(2, log.Size);
+        Assert.Equal(2, log.CurrentHead.TreeSize);
+        Assert.Equal(expected.RootHash(), log.CurrentHead.RootHash);
+    }
+
+    [Fact]
     public async Task Tree_failure_after_commit_stops_application_and_rejects_queued_and_new_entries()
     {
         await _appender.StartAsync(CancellationToken.None);
