@@ -12,6 +12,10 @@ version is included in a tree head the log signed, along with the time the log p
 A client that saves a tree head can later check that each newer head only adds entries after it.
 Neither check depends on trusting the operator's database.
 
+Longer write-ups are in [docs/](docs/README.md): [architecture](docs/architecture.md),
+[design decisions](docs/decisions.md), [limitations](docs/limitations.md) and an
+[interview guide](docs/interview-guide.md).
+
 ## The problem
 
 At VettifyNG we produced verification reports that lawyers relied on. If a client disputed a
@@ -52,9 +56,10 @@ sequenceDiagram
 
 1. A submitter hashes the document locally (SHA-256) and posts the hash plus a few metadata strings.
    The document never leaves their machine.
-2. The request goes onto a `System.Threading.Channels` queue. A single writer drains up to 256
-   queued entries per batch, gives each entry the next leaf index, stamps one UTC timestamp for the
-   batch, and writes the batch to SQLite in one transaction.
+2. The request goes onto a bounded `System.Threading.Channels` queue (10,000 entries; when it is
+   full, submitters wait instead of getting an error). A single writer drains up to 256 queued
+   entries per batch, gives each entry the next leaf index, stamps one UTC timestamp for the batch,
+   and writes the batch to SQLite in one transaction.
 3. The writer appends the leaf hashes to an in-memory RFC 6962 Merkle tree and signs a tree head:
    tree size, root hash and timestamp, signed with the log's Ed25519 key.
 4. Each submitter gets a receipt: the entry, its leaf index, the inclusion proof (O(log n) hashes)
@@ -113,6 +118,28 @@ Or with Docker, API only, no other services:
 ```bash
 docker compose up --build    # listens on localhost:5080, data in the deedlog-data volume
 ```
+
+The compose file and image have not been run by me in the environment these docs were last checked
+in, because it has no Docker daemon. CI builds the image with `docker build .` but does not start a
+container from it.
+
+### Configuration
+
+There is no config file to edit. Two settings, read from `appsettings.json`, environment variables
+or the command line, with these defaults:
+
+| Setting | Environment variable | Default | Docker image |
+|---|---|---|---|
+| `DeedLog:DatabasePath` | `DeedLog__DatabasePath` | `data/deedlog.db` | `/data/deedlog.db` |
+| `DeedLog:KeyPath` | `DeedLog__KeyPath` | `data/log.key` | `/data/log.key` |
+
+Relative paths resolve against the process working directory. `dotnet run --project src/DeedLog.Api`
+starts in the project directory, which is why the quickstart data lands in `src/DeedLog.Api/data/`.
+The listen address comes from `--urls` or `ASPNETCORE_URLS` (the image uses `http://+:8080`). On
+first start the signing key is generated and written with owner-only permissions on Unix. If an
+existing key file is readable by group or other, the log warns and tightens it to `0600`. The
+batch size (256), queue size (10,000) and request body cap (256 KiB) are constants in the code, not
+settings.
 
 ## Demo: catching a rewritten leaf
 
@@ -245,6 +272,8 @@ src/DeedLog.Cli    deedlog verify / check-consistency / follow / hash
 tests/DeedLog.Tests
 scripts/demo.sh    the tamper demo above
 scripts/load.sh    the load numbers above
+docs/              architecture, decisions, limitations, interview guide
+Dockerfile, docker-compose.yml   API only, no other services
 ```
 
 ## Testing
