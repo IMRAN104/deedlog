@@ -36,9 +36,16 @@ public class ReceiptTests
     {
         Assert.Null(LogEntry.CheckMetadata(null));
         Assert.Null(LogEntry.CheckMetadata(new Dictionary<string, string> { ["kind"] = "deed" }));
+        Assert.Null(LogEntry.CheckMetadata(Enumerable.Range(0, LogEntry.MaxMetadataEntries).ToDictionary(i => $"k{i}", _ => "v")));
+        Assert.Null(LogEntry.CheckMetadata(new Dictionary<string, string> { [new string('k', LogEntry.MaxKeyLength)] = "v" }));
+        Assert.Null(LogEntry.CheckMetadata(new Dictionary<string, string> { ["k"] = new string('x', LogEntry.MaxValueLength) }));
+
         Assert.NotNull(LogEntry.CheckMetadata(new Dictionary<string, string> { [""] = "x" }));
-        Assert.NotNull(LogEntry.CheckMetadata(new Dictionary<string, string> { ["k"] = new string('x', 1025) }));
-        Assert.NotNull(LogEntry.CheckMetadata(Enumerable.Range(0, 17).ToDictionary(i => $"k{i}", _ => "v")));
+        Assert.NotNull(LogEntry.CheckMetadata(new Dictionary<string, string> { ["   "] = "x" }));
+        Assert.NotNull(LogEntry.CheckMetadata(new Dictionary<string, string> { [new string('k', LogEntry.MaxKeyLength + 1)] = "x" }));
+        Assert.NotNull(LogEntry.CheckMetadata(new Dictionary<string, string> { ["k"] = null! }));
+        Assert.NotNull(LogEntry.CheckMetadata(new Dictionary<string, string> { ["k"] = new string('x', LogEntry.MaxValueLength + 1) }));
+        Assert.NotNull(LogEntry.CheckMetadata(Enumerable.Range(0, LogEntry.MaxMetadataEntries + 1).ToDictionary(i => $"k{i}", _ => "v")));
     }
 
     [Fact]
@@ -128,6 +135,30 @@ public class ReceiptTests
         json["treeHead"]!["rootHash"] = 123;
 
         Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<Receipt>(json.ToJsonString(), DeedLogJson.Options));
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("abcd", false)]
+    [InlineData("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b85", false)]
+    [InlineData("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b8550", false)]
+    [InlineData("zzb0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", false)]
+    [InlineData("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", true)]
+    [InlineData("E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855", true)]
+    public void TryDecodeHash_validates_length_and_hex(string? input, bool expected)
+    {
+        var ok = Hex.TryDecodeHash(input, out var hash);
+
+        Assert.Equal(expected, ok);
+        if (expected)
+        {
+            Assert.Equal(MerkleHash.Empty(), hash);
+        }
+        else
+        {
+            Assert.Empty(hash);
+        }
     }
 
     [Fact]

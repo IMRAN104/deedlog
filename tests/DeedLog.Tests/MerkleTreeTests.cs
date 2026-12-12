@@ -283,4 +283,69 @@ public class MerkleTreeTests
         Assert.Equal(root, tree.RootHash());
         Assert.Equal(NaiveMerkle.Root(leaves.Take(4).ToList()), tree.RootHash(4));
     }
+
+    [Fact]
+    public void AreEqual_compares_bytes_and_lengths()
+    {
+        var a = MerkleHash.Leaf([1]);
+        var b = (byte[])a.Clone();
+
+        Assert.True(MerkleHash.AreEqual(a, b));
+        Assert.False(MerkleHash.AreEqual(a, TestTrees.Flip(a)));
+        Assert.False(MerkleHash.AreEqual(a, a[..31]));
+    }
+
+    [Fact]
+    public void Wrong_length_hashes_throw_on_node_and_append()
+    {
+        var valid = MerkleHash.Leaf([1]);
+        var shortHash = new byte[MerkleHash.Size - 1];
+        var longHash = new byte[MerkleHash.Size + 1];
+        var tree = new MerkleTree();
+
+        Assert.Throws<ArgumentException>(() => MerkleHash.Node(shortHash, valid));
+        Assert.Throws<ArgumentException>(() => MerkleHash.Node(valid, longHash));
+        Assert.Throws<ArgumentException>(() => tree.Append(shortHash));
+        Assert.Throws<ArgumentException>(() => tree.Append(longHash));
+    }
+
+    [Fact]
+    public void LeafHash_returns_a_copy_and_rejects_out_of_range_indices()
+    {
+        var leaves = TestTrees.RandomLeaves(4, 38);
+        var tree = TestTrees.Build(leaves);
+
+        var copy = tree.LeafHash(2);
+        Assert.Equal(leaves[2], copy);
+        copy[0] ^= 0xff;
+        Assert.Equal(leaves[2], tree.LeafHash(2));
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => tree.LeafHash(-1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => tree.LeafHash(4));
+    }
+
+    [Fact]
+    public void ProofVerifier_rejects_null_and_wrong_length_inputs()
+    {
+        var leaves = TestTrees.RandomLeaves(4, 39);
+        var tree = TestTrees.Build(leaves);
+        var root = tree.RootHash();
+        var oldRoot = tree.RootHash(2);
+        var shortHash = new byte[MerkleHash.Size - 1];
+        var inclusion = tree.InclusionProof(1, 4);
+        var consistency = tree.ConsistencyProof(2, 4);
+
+        Assert.False(ProofVerifier.VerifyInclusion(1, 4, leaves[1], null!, root));
+        Assert.False(ProofVerifier.VerifyInclusion(1, 4, shortHash, inclusion, root));
+        Assert.False(ProofVerifier.VerifyInclusion(1, 4, leaves[1], inclusion, shortHash));
+        Assert.False(ProofVerifier.VerifyInclusion(1, 4, leaves[1], [shortHash, inclusion[1]], root));
+        Assert.False(ProofVerifier.VerifyInclusion(1, 4, leaves[1], [null!, inclusion[1]], root));
+
+        Assert.False(ProofVerifier.VerifyConsistency(2, 4, oldRoot, root, null!));
+        Assert.False(ProofVerifier.VerifyConsistency(-1, 4, oldRoot, root, consistency));
+        Assert.False(ProofVerifier.VerifyConsistency(2, 4, shortHash, root, consistency));
+        Assert.False(ProofVerifier.VerifyConsistency(2, 4, oldRoot, shortHash, consistency));
+        Assert.False(ProofVerifier.VerifyConsistency(2, 4, oldRoot, root, [shortHash]));
+        Assert.False(ProofVerifier.VerifyConsistency(2, 4, oldRoot, root, [null!]));
+    }
 }

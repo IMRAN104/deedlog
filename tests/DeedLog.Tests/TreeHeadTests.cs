@@ -121,4 +121,18 @@ public class TreeHeadTests
         var empty = new ConsistencyProof { From = 6, To = 6, Proof = [] };
         Assert.False(LogChecks.VerifyExtension(trusted, sameSize, empty, signer.PublicKey).Ok);
     }
+
+    [Fact]
+    public void HasValidSignature_rejects_malformed_heads_and_keys()
+    {
+        using var signer = TreeHeadSigner.Generate();
+        var head = signer.Sign(3, MerkleHash.Leaf([5]), Now);
+
+        Assert.False((head with { TreeSize = -1 }).HasValidSignature(signer.PublicKey));
+        Assert.False((head with { RootHash = new byte[MerkleHash.Size - 1] }).HasValidSignature(signer.PublicKey));
+        Assert.False((head with { Signature = null! }).HasValidSignature(signer.PublicKey));
+        Assert.False(head.HasValidSignature(new byte[31]));
+        Assert.False(head.HasValidSignature(new byte[33]));
+        Assert.False(head.HasValidSignature([]));
+    }
 }
