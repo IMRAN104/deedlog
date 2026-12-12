@@ -159,7 +159,7 @@ public sealed class MerkleTree
     }
 
     // The k in the RFC: the largest power of two strictly smaller than n, for n > 1.
-    internal static long LargestPowerOfTwoBelow(long n) => 1L << BitOperations.Log2((ulong)(n - 1));
+    private static long LargestPowerOfTwoBelow(long n) => 1L << BitOperations.Log2((ulong)(n - 1));
 
     private void CheckSize(long size, string name)
     {

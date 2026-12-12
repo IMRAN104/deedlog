@@ -38,14 +38,7 @@ public static class ProofVerifier
             if ((fn & 1) == 1 || fn == sn)
             {
                 r = MerkleHash.Node(p, r);
-                if ((fn & 1) == 0)
-                {
-                    while ((fn & 1) == 0 && fn != 0)
-                    {
-                        fn >>= 1;
-                        sn >>= 1;
-                    }
-                }
+                AdvanceRightEdge(ref fn, ref sn);
             }
             else
             {
@@ -124,14 +117,7 @@ public static class ProofVerifier
             {
                 fr = MerkleHash.Node(c, fr);
                 sr = MerkleHash.Node(c, sr);
-                if ((fn & 1) == 0)
-                {
-                    while ((fn & 1) == 0 && fn != 0)
-                    {
-                        fn >>= 1;
-                        sn >>= 1;
-                    }
-                }
+                AdvanceRightEdge(ref fn, ref sn);
             }
             else
             {
@@ -143,5 +129,14 @@ public static class ProofVerifier
         }
 
         return sn == 0 && MerkleHash.AreEqual(fr, oldRoot) && MerkleHash.AreEqual(sr, newRoot);
+    }
+
+    private static void AdvanceRightEdge(ref long fn, ref long sn)
+    {
+        while ((fn & 1) == 0 && fn != 0)
+        {
+            fn >>= 1;
+            sn >>= 1;
+        }
     }
 }

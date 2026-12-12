@@ -76,7 +76,7 @@ public sealed class HexListConverter : JsonConverter<IReadOnlyList<byte[]>>
         writer.WriteStartArray();
         foreach (var item in value)
         {
-            writer.WriteStringValue(Hex.Encode(item));
+            Item.Write(writer, item, options);
         }
         writer.WriteEndArray();
     }
