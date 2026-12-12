@@ -163,10 +163,12 @@ public sealed class ApiTests : IDisposable
         var withLength = await http.PostAsync("/entries", new StringContent(oversized, Encoding.UTF8, "application/json"));
         await AssertProblemAsync(withLength, HttpStatusCode.RequestEntityTooLarge);
 
-        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(oversized));
+        using var stream = new NonSeekableReadStream(Encoding.UTF8.GetBytes(oversized));
         using var streamedContent = new StreamContent(stream);
         streamedContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
-        var chunked = await http.PostAsync("/entries", streamedContent);
+        using var chunkedRequest = new HttpRequestMessage(HttpMethod.Post, "/entries") { Content = streamedContent };
+        chunkedRequest.Headers.TransferEncodingChunked = true;
+        var chunked = await http.SendAsync(chunkedRequest);
         await AssertProblemAsync(chunked, HttpStatusCode.RequestEntityTooLarge);
     }
 
@@ -297,6 +299,49 @@ public sealed class ApiTests : IDisposable
         if (Directory.Exists(_dataDir))
         {
             Directory.Delete(_dataDir, recursive: true);
+        }
+    }
+
+    private sealed class NonSeekableReadStream(byte[] data) : Stream
+    {
+        private readonly MemoryStream _inner = new(data);
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            _inner.ReadAsync(buffer, cancellationToken);
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _inner.Dispose();
+            }
+            base.Dispose(disposing);
         }
     }
 }
