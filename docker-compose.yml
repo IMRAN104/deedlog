@@ -5,6 +5,7 @@ services:
       - "127.0.0.1:5080:8080"
     volumes:
       - deedlog-data:/data
+    stop_grace_period: 35s
     restart: unless-stopped
 
 volumes:

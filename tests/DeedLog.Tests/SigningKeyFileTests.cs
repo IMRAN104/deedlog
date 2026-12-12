@@ -1,4 +1,7 @@
+using System.Runtime.Versioning;
 using DeedLog.Api;
+using DeedLog.Core;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DeedLog.Tests;
@@ -32,6 +35,58 @@ public sealed class SigningKeyFileTests : IDisposable
         var shortKey = Path.Combine(_dir, "short.key");
         File.WriteAllText(shortKey, Convert.ToBase64String(new byte[16]) + "\n");
         Assert.Throws<FormatException>(() => SigningKeyFile.LoadOrCreate(shortKey, NullLogger.Instance));
+
+        var emptyKey = Path.Combine(_dir, "empty.key");
+        File.WriteAllText(emptyKey, "");
+        Assert.Throws<FormatException>(() => SigningKeyFile.LoadOrCreate(emptyKey, NullLogger.Instance));
+    }
+
+    [UnixOnlyFact]
+    [UnsupportedOSPlatform("windows")]
+    public void LoadOrCreate_warns_and_tightens_loose_permissions_on_load()
+    {
+        Directory.CreateDirectory(_dir);
+        var keyPath = Path.Combine(_dir, "loose.key");
+        using var original = TreeHeadSigner.Generate();
+        File.WriteAllText(keyPath, Convert.ToBase64String(original.ExportPrivateKey()) + "\n");
+        File.SetUnixFileMode(keyPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+
+        var logger = new RecordingLogger();
+        using var loaded = SigningKeyFile.LoadOrCreate(keyPath, logger);
+
+        Assert.Equal(original.PublicKey, loaded.PublicKey);
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(keyPath));
+        Assert.Contains(logger.Entries, e => e.Level == LogLevel.Warning);
+    }
+
+    [Fact]
+    public async Task LoadOrCreate_concurrent_first_starts_all_load_the_same_key()
+    {
+        for (var round = 0; round < 5; round++)
+        {
+            var roundDir = Path.Combine(_dir, $"race-{round}");
+            var keyPath = Path.Combine(roundDir, "log.key");
+            using var barrier = new Barrier(8);
+
+            var tasks = Enumerable.Range(0, 8)
+                .Select(_ => Task.Run(() =>
+                {
+                    barrier.SignalAndWait();
+                    using var signer = SigningKeyFile.LoadOrCreate(keyPath, NullLogger.Instance);
+                    return (signer.PublicKey, Private: signer.ExportPrivateKey());
+                }))
+                .ToArray();
+
+            var results = await Task.WhenAll(tasks);
+
+            var expected = results[0];
+            Assert.All(results, r =>
+            {
+                Assert.Equal(expected.PublicKey, r.PublicKey);
+                Assert.Equal(expected.Private, r.Private);
+            });
+            Assert.Single(Directory.GetFiles(roundDir));
+        }
     }
 
     [Fact]
@@ -54,5 +109,17 @@ public sealed class SigningKeyFileTests : IDisposable
         {
             Directory.Delete(_dir, recursive: true);
         }
+    }
+
+    private sealed class RecordingLogger : ILogger
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Entries.Add((logLevel, formatter(state, exception)));
     }
 }
