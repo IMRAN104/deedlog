@@ -181,8 +181,9 @@ dotnet run --project src/DeedLog.Cli -- check-consistency \
 `scripts/load.sh` starts a fresh log and sends N submissions from one `curl --parallel` process
 with 32 requests in flight, prints the `leaves` table row count and index range for inspection, and
 verifies five sampled receipts with the CLI. Its exit check fails if the returned receipt count or
-distinct index count does not match N, or if any sampled receipt fails verification. On my machine
-(4 cores, Linux, Release build, SQLite in WAL mode on local disk):
+distinct index count does not match N, or if any sampled receipt fails verification. Historical
+measurements from before the .NET 10 retarget (run on .NET 8, 4 cores, Linux, Release build, SQLite
+in WAL mode on local disk, not rerun after retargeting):
 
 | Submissions | Wall time | Throughput | Indices | Tree heads signed | Proof size |
 |---|---|---|---|---|---|
@@ -195,9 +196,10 @@ batch into one transaction and one signature, so 10,000 submissions needed 622 s
 is the inclusion proof for leaf 0 and the consistency proof from size 1, both ceil(log2(tree size))
 hashes. These are one-machine numbers from a script, not a benchmark.
 
-The test suite (124 test cases across 71 test methods, counted via `dotnet test --list-tests` with
-expanded xUnit theories) runs in about 10 to 15 seconds in Release, most of it spent starting the
-CLI binary for the CLI tests.
+The test suite has 124 discovered test cases (counted via `dotnet test --list-tests`, with xUnit
+theories expanded) across 71 test methods (counted from source attributes: 58 `[Fact]`, 1
+`[UnixOnlyFact]`, and 12 `[Theory]` methods with 65 `[InlineData]` rows). Most of the run time is
+spent starting the CLI binary for the CLI tests.
 
 ## API
 
