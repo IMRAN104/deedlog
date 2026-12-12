@@ -18,7 +18,10 @@ public sealed class EntryAppender(
     // Cap batch size to bound per-batch commit latency.
     private const int MaxBatch = 256;
 
-    private readonly Channel<Pending> _queue = Channel.CreateBounded<Pending>(new BoundedChannelOptions(10_000)
+    // Bound queued submissions so burst traffic applies backpressure instead of growing memory unboundedly.
+    private const int MaxQueue = 10_000;
+
+    private readonly Channel<Pending> _queue = Channel.CreateBounded<Pending>(new BoundedChannelOptions(MaxQueue)
     {
         SingleReader = true,
         FullMode = BoundedChannelFullMode.Wait,

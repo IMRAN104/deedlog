@@ -61,6 +61,9 @@ public sealed class ApiTests : IDisposable
 
         var head = (await http.GetFromJsonAsync<SignedTreeHead>("/sth", DeedLogJson.Options))!;
         using var json = JsonDocument.Parse(await http.GetStringAsync($"/proof/inclusion?index=0&size={head.TreeSize}"));
+        Assert.Equal(0, json.RootElement.GetProperty("leafIndex").GetInt64());
+        Assert.Equal(head.TreeSize, json.RootElement.GetProperty("treeSize").GetInt64());
+        Assert.Equal(Hex.Encode(first.Entry.LeafHash()), json.RootElement.GetProperty("leafHash").GetString());
         var proof = json.RootElement.GetProperty("proof").EnumerateArray().Select(p => Hex.Decode(p.GetString()!)).ToList();
 
         Assert.True(ProofVerifier.VerifyInclusion(0, head.TreeSize, first.Entry.LeafHash(), proof, head.RootHash));
@@ -136,14 +139,36 @@ public sealed class ApiTests : IDisposable
     [InlineData("""{"documentHash":"zz00000000000000000000000000000000000000000000000000000000000000"}""")]
     [InlineData("""{"metadata":{"kind":"deed"}}""")]
     [InlineData("""{"documentHash":"5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03","metadata":{"":"x"}}""")]
+    [InlineData("null")]
+    [InlineData("")]
+    [InlineData("{bad")]
     public async Task Bad_submissions_are_refused(string body)
     {
         await using var app = StartApi();
         var response = await app.CreateClient().PostAsync("/entries", new StringContent(body, Encoding.UTF8, "application/json"));
 
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        Assert.False(string.IsNullOrWhiteSpace(json.RootElement.GetProperty("error").GetString()));
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Oversize_submission_returns_413_problem()
+    {
+        await using var app = StartApi();
+        var http = app.CreateClient();
+        var oversized = JsonSerializer.Serialize(new
+        {
+            documentHash = "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03",
+            metadata = new Dictionary<string, string> { ["pad"] = new('a', 260 * 1024) },
+        });
+
+        var withLength = await http.PostAsync("/entries", new StringContent(oversized, Encoding.UTF8, "application/json"));
+        await AssertProblemAsync(withLength, HttpStatusCode.RequestEntityTooLarge);
+
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(oversized));
+        using var streamedContent = new StreamContent(stream);
+        streamedContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+        var chunked = await http.PostAsync("/entries", streamedContent);
+        await AssertProblemAsync(chunked, HttpStatusCode.RequestEntityTooLarge);
     }
 
     [Theory]
@@ -159,9 +184,7 @@ public sealed class ApiTests : IDisposable
         await Submit(http, "only one");
 
         var response = await http.GetAsync(url);
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        Assert.False(string.IsNullOrWhiteSpace(json.RootElement.GetProperty("error").GetString()));
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest);
     }
 
     [Fact]
@@ -174,14 +197,19 @@ public sealed class ApiTests : IDisposable
         var hash = Hex.Encode(SHA256.HashData(Encoding.UTF8.GetBytes("failed doc")));
         var failed = await http.PostAsJsonAsync("/entries", new { documentHash = hash });
 
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, failed.StatusCode);
-        Assert.Equal("application/problem+json", failed.Content.Headers.ContentType?.MediaType);
-        using var problem = JsonDocument.Parse(await failed.Content.ReadAsStringAsync());
-        Assert.Equal(503, problem.RootElement.GetProperty("status").GetInt32());
-        Assert.False(string.IsNullOrWhiteSpace(problem.RootElement.GetProperty("detail").GetString()));
+        await AssertProblemAsync(failed, HttpStatusCode.ServiceUnavailable);
 
         var receipt = await Submit(http, "recovered doc");
         Assert.Equal(0, receipt.LeafIndex);
+    }
+
+    private static async Task AssertProblemAsync(HttpResponseMessage response, HttpStatusCode expectedStatus)
+    {
+        Assert.Equal(expectedStatus, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal((int)expectedStatus, problem.RootElement.GetProperty("status").GetInt32());
+        Assert.False(string.IsNullOrWhiteSpace(problem.RootElement.GetProperty("detail").GetString()));
     }
 
     private WebApplicationFactory<Program> StartApi(ILeafStore? store = null) =>
