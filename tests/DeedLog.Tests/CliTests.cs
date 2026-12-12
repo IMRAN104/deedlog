@@ -233,26 +233,41 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
-    public async Task Follow_waits_for_another_run_holding_the_state_lock()
+    public async Task Follow_holds_the_state_lock_while_running()
     {
         var state = Path.Combine(_dir, "state.json");
         using var server = new StubLog();
         server.Serve(TestTrees.Build(_leaves), 5, _signer);
+        var (arrived, release) = server.PauseNextRequest();
 
-        Task<(int Exit, string Out, string Err)> run;
-        using (new FileStream(state + ".lock", FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+        var run = Task.Run(() => Run("follow", "--log", server.Url, "--key", _keyFile, "--state", state));
+        Task<FileStream> contender;
+        try
         {
-            run = Task.Run(() => Run("follow", "--log", server.Url, "--key", _keyFile, "--state", state));
-            await Task.Delay(TimeSpan.FromMilliseconds(500));
-            Assert.False(run.IsCompleted);
-            Assert.Equal(0, server.RequestCount);
+            var first = await Task.WhenAny(arrived, run).WaitAsync(TimeSpan.FromSeconds(15));
+            if (first != arrived)
+            {
+                var early = await run;
+                Assert.Fail($"follow exited with {early.Exit} before requesting /sth: {early.Err}");
+            }
+
             Assert.False(File.Exists(state));
+            await Assert.ThrowsAsync<IOException>(() =>
+                cli::DeedLog.Cli.Files.LockAsync(state + ".lock", TimeSpan.FromMilliseconds(250)));
+
+            contender = cli::DeedLog.Cli.Files.LockAsync(state + ".lock", TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            release.TrySetResult();
         }
 
         var result = await run.WaitAsync(TimeSpan.FromSeconds(30));
         Assert.Equal(0, result.Exit);
-        Assert.True(server.RequestCount >= 1);
         Assert.Equal(5, ReadHead(state).TreeSize);
+
+        using var acquired = await contender.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.NotNull(acquired);
     }
 
     private string Fill(string arg) => arg
@@ -316,8 +331,12 @@ public sealed class CliTests : IDisposable
     {
         private readonly HttpListener _listener;
         private readonly Task _loop;
+        private readonly CancellationTokenSource _disposing = new();
         private volatile Func<string, string?> _handler = _ => null;
+        private RequestPause? _pause;
         private int _requestCount;
+
+        private sealed record RequestPause(TaskCompletionSource Arrived, TaskCompletionSource Release);
 
         public StubLog()
         {
@@ -347,6 +366,15 @@ public sealed class CliTests : IDisposable
         public string Url { get; }
 
         public int RequestCount => Volatile.Read(ref _requestCount);
+
+        public (Task Arrived, TaskCompletionSource Release) PauseNextRequest()
+        {
+            var pause = new RequestPause(
+                new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+                new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+            Interlocked.Exchange(ref _pause, pause);
+            return (pause.Arrived.Task, pause.Release);
+        }
 
         private static int PickFreePort()
         {
@@ -386,6 +414,19 @@ public sealed class CliTests : IDisposable
                 }
 
                 Interlocked.Increment(ref _requestCount);
+                var pause = Interlocked.Exchange(ref _pause, null);
+                if (pause is not null)
+                {
+                    pause.Arrived.TrySetResult();
+                    try
+                    {
+                        await pause.Release.Task.WaitAsync(_disposing.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return;
+                    }
+                }
                 var body = _handler(context.Request.RawUrl!);
                 context.Response.StatusCode = body is null ? 404 : 200;
                 if (body is not null)
@@ -398,9 +439,11 @@ public sealed class CliTests : IDisposable
 
         public void Dispose()
         {
+            _disposing.Cancel();
             _listener.Stop();
             _loop.Wait(TimeSpan.FromSeconds(5));
             _listener.Close();
+            _disposing.Dispose();
         }
     }
 }
