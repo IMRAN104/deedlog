@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading.Channels;
 using DeedLog.Api;
 using DeedLog.Api.Storage;
 using DeedLog.Core;
@@ -74,6 +75,30 @@ public sealed class EntryAppenderTests : IDisposable
         Assert.Throws<ArgumentNullException>(() => log.Append(null!));
     }
 
+    [Fact]
+    public async Task Tree_failure_after_commit_stops_application_and_rejects_queued_and_new_entries()
+    {
+        await _appender.StartAsync(CancellationToken.None);
+        _store.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var first = Submit("committed before tree failure");
+        await _store.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var queued = Submit("queued behind broken batch");
+        _store.OnAfterAppend = () => _signer.Dispose();
+        _store.Gate.SetResult();
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => first.WaitAsync(TimeSpan.FromSeconds(5)));
+        var queuedError = await Assert.ThrowsAsync<InvalidOperationException>(() => queued.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.IsType<ObjectDisposedException>(queuedError.InnerException);
+
+        Assert.True(_lifetime.Stopped);
+        Assert.Single(_store.Rows);
+        await Assert.ThrowsAsync<ChannelClosedException>(() => Submit("after broken"));
+
+        await _appender.StopAsync(CancellationToken.None);
+    }
+
     private Task<Receipt> Submit(string document) =>
         _appender.SubmitAsync(
             SHA256.HashData(Encoding.UTF8.GetBytes(document)),
@@ -93,6 +118,8 @@ public sealed class EntryAppenderTests : IDisposable
         public bool FailNext { get; set; }
 
         public TaskCompletionSource? Gate { get; set; }
+
+        public Action? OnAfterAppend { get; set; }
 
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -118,6 +145,7 @@ public sealed class EntryAppenderTests : IDisposable
                 throw new InvalidOperationException("duplicate leaf index");
             }
             Rows.AddRange(leaves);
+            OnAfterAppend?.Invoke();
         }
     }
 
