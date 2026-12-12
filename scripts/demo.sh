@@ -2,7 +2,7 @@
 # Tamper demo: log three documents, verify a receipt, then quietly swap one document hash in SQLite
 # the way someone with database access would, and watch the client catch it.
 #
-# Needs: .NET 8 SDK, curl, jq, sqlite3. Set DOTNET=/path/to/dotnet if dotnet on PATH is not 8.
+# Needs: .NET 10 SDK, curl, jq, sqlite3. Set DOTNET=/path/to/dotnet if dotnet on PATH is not 10.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -14,7 +14,7 @@ OUT=demo-out
 DB=$OUT/data/deedlog.db
 
 step() { printf '\n== %s\n' "$*"; }
-deedlog() { "$DOTNET" src/DeedLog.Cli/bin/Release/net8.0/deedlog.dll "$@"; }
+deedlog() { "$DOTNET" src/DeedLog.Cli/bin/Release/net10.0/deedlog.dll "$@"; }
 
 api_pid=""
 start_api() { # expected tree size once up
@@ -23,7 +23,7 @@ start_api() { # expected tree size once up
     exit 2
   fi
   DeedLog__DatabasePath=$DB DeedLog__KeyPath=$OUT/data/log.key ASPNETCORE_URLS=$LOG \
-    "$DOTNET" src/DeedLog.Api/bin/Release/net8.0/DeedLog.Api.dll >>"$OUT/api.log" 2>&1 &
+    "$DOTNET" src/DeedLog.Api/bin/Release/net10.0/DeedLog.Api.dll >>"$OUT/api.log" 2>&1 &
   api_pid=$!
   local size
   for _ in $(seq 1 50); do

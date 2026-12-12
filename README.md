@@ -3,7 +3,7 @@
 A tamper-evident, append-only audit log for legal documents, built on the Certificate Transparency Merkle tree (RFC 6962).
 
 [![CI](https://github.com/IMRAN104/deedlog/actions/workflows/ci.yml/badge.svg)](https://github.com/IMRAN104/deedlog/actions/workflows/ci.yml)
-![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4)
+![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 DeedLog stores document hashes and a little metadata, never the documents. Each submission gets a
@@ -76,7 +76,7 @@ verifier rebuilds these bytes itself rather than trusting a leaf hash it was han
 
 ## Quickstart
 
-Needs the .NET 8 SDK (newer SDKs work too). The demo and load scripts also use `curl`, `jq` and
+Needs the .NET 10 SDK (newer SDKs work too). The demo and load scripts also use `curl`, `jq` and
 `sqlite3`, and the load script uses `perl` for timing.
 
 ```bash

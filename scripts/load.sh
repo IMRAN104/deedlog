@@ -3,7 +3,7 @@
 # in parallel, then confirm every submission got a receipt, the indices have no gaps, and five
 # sampled receipts verify. This is a sanity check on one machine, not a benchmark.
 #
-# Needs: .NET 8 SDK, curl 7.66+, jq, sqlite3, perl. Set DOTNET=/path/to/dotnet if dotnet on PATH is not 8.
+# Needs: .NET 10 SDK, curl 7.66+, jq, sqlite3, perl. Set DOTNET=/path/to/dotnet if dotnet on PATH is not 10.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -24,7 +24,7 @@ if curl -s -o /dev/null "$LOG/sth" 2>/dev/null; then
   exit 2
 fi
 DeedLog__DatabasePath=$DB DeedLog__KeyPath=$OUT/log.key ASPNETCORE_URLS=$LOG Logging__LogLevel__Default=Warning \
-  "$DOTNET" src/DeedLog.Api/bin/Release/net8.0/DeedLog.Api.dll >"$OUT/api.log" 2>&1 &
+  "$DOTNET" src/DeedLog.Api/bin/Release/net10.0/DeedLog.Api.dll >"$OUT/api.log" 2>&1 &
 api_pid=$!
 trap 'kill $api_pid 2>/dev/null || true' EXIT
 up=0
@@ -75,7 +75,7 @@ echo "consistency proof 1 -> $N: $(curl -sf "$LOG/proof/consistency?from=1" | jq
 
 failed=0
 for i in 0 1 $((N / 3)) $((N / 2)) $((N - 1)); do
-  "$DOTNET" src/DeedLog.Cli/bin/Release/net8.0/deedlog.dll verify "$OUT/receipts/$i.json" --key "$OUT/log.pub" >/dev/null \
+  "$DOTNET" src/DeedLog.Cli/bin/Release/net10.0/deedlog.dll verify "$OUT/receipts/$i.json" --key "$OUT/log.pub" >/dev/null \
     || failed=$((failed + 1))
 done
 echo "sampled receipts (5) failing verification: $failed"
