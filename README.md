@@ -223,11 +223,6 @@ batch into one transaction and one signature, so 10,000 submissions needed 622 s
 is the inclusion proof for leaf 0 and the consistency proof from size 1, both ceil(log2(tree size))
 hashes. These are one-machine numbers from a script, not a benchmark.
 
-The test suite has 161 discovered test cases (counted via `dotnet test --list-tests`, with xUnit
-theories expanded) across 95 test methods (counted from source attributes: 74 `[Fact]`, 5
-`[UnixOnlyFact]`, and 16 `[Theory]` methods with 82 `[InlineData]` rows). Most of the run time is
-spent starting the CLI binary for the CLI tests.
-
 ## API
 
 | Method | Path | What it does |
@@ -321,6 +316,26 @@ Dockerfile, docker-compose.yml   API only, no other services
 
 ## Testing
 
+`dotnet test` runs 161 test cases from 95 test methods. The method count comes from the source
+attributes: 74 `[Fact]`, 5 `[UnixOnlyFact]` and 16 `[Theory]` methods carrying 82 `[InlineData]`
+rows, so 74 + 5 + 82 = 161 cases once theories are expanded. The last run on Linux with the .NET 10
+SDK reported 161 passed, 0 failed, 0 skipped. The 5 Unix-only tests skip themselves on Windows,
+where nothing has been run. On the sandbox machine used for that run, `DOTNET_SYSTEM_NET_DISABLEIPV6=1`
+was set because of its network setup. I did not run without it there.
+
+Line coverage measured with `dotnet test --collect:"XPlat Code Coverage"` (the `coverlet.collector`
+package is in the test project), Debug build, test assembly excluded:
+
+| Assembly | Lines covered | Branches |
+|---|---|---|
+| DeedLog.Core | 463 of 465 (99.6%) | 98.3% |
+| DeedLog.Api | 503 of 517 (97.3%) | 96.3% |
+| deedlog (CLI) | 236 of 248 (95.2%) | 95.7% |
+| All | 1,202 of 1,230 (97.7%) | 474 of 488 (97.1%) |
+
+Coverage says which lines ran, not that the assertions on them are good. It is a one-time
+measurement, not a CI gate, and CI does not collect it.
+
 The tree is checked against a naive oracle: a line by line transcription of the RFC 6962 definitions
 that rehashes everything from the raw leaves. With fixed seeds, the tests:
 
@@ -398,6 +413,26 @@ also runs `scripts/demo.sh`.
   still catch inconsistent ones, but new clients cannot tell.
 - If the operator loses or rewrites the database, the log cannot recover. DeedLog only makes that
   visible.
+- Nothing runs the checks for you. `verify`, `check-consistency` and `follow` have to be run, for
+  example from cron, by someone who kept a receipt or a saved tree head.
+- There is no authentication, TLS or rate limiting, no lookup of a receipt by document hash, and no
+  duplicate detection: submitting the same hash twice makes two leaves. If a response is lost after
+  the entry was committed, the submitter cannot ask for the receipt again.
+- One writer on one node, with the whole tree in memory and a startup that reads every row. There
+  is no replication, and the load figures above predate the .NET 10 retarget.
+
+### What has not been verified
+
+- `docker compose up` and the container image: no Docker daemon was available where these docs
+  were last checked. CI only builds the image.
+- `scripts/load.sh` has not been rerun since the move to .NET 10.
+- Windows and macOS.
+- The CI badge points at `IMRAN104/deedlog` on GitHub. This working copy has no remote, so I have
+  not seen the workflow run.
+- `dotnet test`, `dotnet format --verify-no-changes` and `scripts/demo.sh` were run on Linux and
+  passed.
+
+More detail is in [docs/limitations.md](docs/limitations.md).
 
 ## License
 
