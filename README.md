@@ -196,9 +196,9 @@ batch into one transaction and one signature, so 10,000 submissions needed 622 s
 is the inclusion proof for leaf 0 and the consistency proof from size 1, both ceil(log2(tree size))
 hashes. These are one-machine numbers from a script, not a benchmark.
 
-The test suite has 150 discovered test cases (counted via `dotnet test --list-tests`, with xUnit
-theories expanded) across 88 test methods (counted from source attributes: 72 `[Fact]`, 2
-`[UnixOnlyFact]`, and 14 `[Theory]` methods with 76 `[InlineData]` rows). Most of the run time is
+The test suite has 161 discovered test cases (counted via `dotnet test --list-tests`, with xUnit
+theories expanded) across 95 test methods (counted from source attributes: 74 `[Fact]`, 5
+`[UnixOnlyFact]`, and 16 `[Theory]` methods with 82 `[InlineData]` rows). Most of the run time is
 spent starting the CLI binary for the CLI tests.
 
 ## API
@@ -212,12 +212,13 @@ spent starting the CLI binary for the CLI tests.
 | `GET` | `/proof/consistency?from=&to=` | Consistency proof between two sizes. `to` defaults to the current size. |
 
 Metadata is limited to 16 entries, non-empty and non-whitespace keys up to 64 UTF-16 code units, and
-values up to 1024 UTF-16 code units; `POST /entries` request bodies are capped at 256 KiB (returning
-HTTP 413 Problem Details when exceeded). Returned hashes are lowercase hex so they can be compared
+values up to 1024 UTF-16 code units; `POST /entries` requires a JSON `Content-Type`
+(`application/json` or `application/*+json`) and caps request bodies at 256 KiB (returning HTTP 415
+or 413 Problem Details when violated). Returned hashes are lowercase hex so they can be compared
 with `sha256sum` output by eye (submissions accept upper or lower case hex); Ed25519 public keys and
-signatures are base64. Validation, size-limit, and availability errors (400, 413, 503) return RFC
-7807 Problem Details (`application/problem+json`). The API has no built-in authentication, so bind it
-to localhost or place it behind an authenticated proxy.
+signatures are base64. Validation, size-limit, media-type, and availability errors (400, 413, 415,
+503) return RFC 7807 Problem Details (`application/problem+json`). The API has no built-in
+authentication, so bind it to localhost or place it behind an authenticated proxy.
 
 ## CLI
 
@@ -288,8 +289,9 @@ also runs `scripts/demo.sh`.
   and the restart rebuilds the tree from storage. On shutdown, the writer drains entries already
   queued within the host shutdown timeout (30 seconds by default, with a 35-second `stop_grace_period`
   in `docker-compose.yml`). Batching gives one transaction and one signature per batch. Validation
-  errors (400), oversized bodies (413), and storage or writer failures on `POST /entries` (503) return
-  Problem Details, and startup fails fast if the database cannot be loaded.
+  errors (400), oversized bodies (413), unsupported media types (415), and storage or writer failures
+  on `POST /entries` (503) return Problem Details, and startup fails fast if the database cannot be
+  loaded.
 - **SQLite, hand-written SQL.** One table, five columns, and the queries are easier to read than EF
   would make them. SQLite is enough for a demo and a single node, and the log's integrity comes from
   the tree and the signatures. For production I would swap in Postgres behind the same `ILeafStore`
