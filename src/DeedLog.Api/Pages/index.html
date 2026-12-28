@@ -1398,3 +1398,111 @@ async function submitEntry() {
   }
 
   let detail = null;
+  try {
+    const p = JSON.parse(text);
+    if (p && typeof p.detail === "string") detail = p.detail.slice(0, 500);
+  } catch (e) {}
+  const map = { 400: "err400", 413: "err413", 415: "err415", 503: "err503" };
+  updateSubmit();
+  showSubmitError(map[res.status] || "errOther", { status: res.status }, detail, false);
+}
+
+function unconfirmed(key) {
+  // The entry may have been committed. Never resend automatically; ask for a fresh decision.
+  consent.checked = false;
+  updateSubmit();
+  showSubmitError(key, null, null, true);
+}
+
+/* ---------- receipt ---------- */
+function renderReceipt() {
+  if (!receipt) return;
+  const r = receipt.data;
+  setText($("r-index"), fmtNum(r.leafIndex));
+  setText($("r-size"), fmtNum(r.treeHead.treeSize));
+  setText($("r-time"), fmtDate(r.treeHead.timestamp));
+  setText($("r-hash"), r.entry.documentHash);
+  setText($("r-json"), JSON.stringify(r, null, 2));
+}
+
+function downloadJson(text, filename) {
+  const blob = new Blob([text], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.hidden = true;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+$("r-download").addEventListener("click", () => { if (receipt) downloadJson(receipt.raw, "receipt.json"); });
+$("pk-download").addEventListener("click", () => { if (st.keyText && !st.keyFail) downloadJson(st.keyText, "public-key.json"); });
+
+/* ---------- copy ---------- */
+function copySource(id) {
+  switch (id) {
+    case "sth-root": return st.head && st.head.rootHash;
+    case "sth-sig": return st.head && st.head.signature;
+    case "pk-value": return st.key && st.key.publicKey;
+    case "digest": return f.digest;
+    case "r-json": return receipt && receipt.raw;
+    default: { const el = $(id); return el ? el.textContent : null; }
+  }
+}
+function selectContents(el) {
+  const d = el.closest("details");
+  if (d) d.open = true;
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+async function copyFrom(btn) {
+  const id = btn.dataset.copy;
+  const value = copySource(id);
+  if (!value) return;
+  const nameKey = btn.dataset.copyName;
+  const params = { name: () => t(nameKey) };
+  if (!btn._msg) {
+    btn._msg = document.createElement("p");
+    btn._msg.className = "field-hint";
+    btn._msg.hidden = true;
+    $(id).insertAdjacentElement("afterend", btn._msg);
+  }
+  try {
+    if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error("no clipboard");
+    await navigator.clipboard.writeText(value);
+    btn._msg.hidden = true;
+    const span = btn.querySelector("[data-i18n]");
+    if (span) {
+      span.textContent = t("copied");
+      clearTimeout(btn._timer);
+      btn._timer = setTimeout(() => { span.textContent = t(span.dataset.i18n); }, 2000);
+    }
+    announce(t("copiedAnnounce", params));
+  } catch (e) {
+    selectContents($(id));
+    say(btn._msg, "copyFailed", params);
+    btn._msg.hidden = false;
+    announce(t("copyFailed", params));
+  }
+}
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-copy]");
+  if (btn && !btn.disabled) copyFrom(btn);
+});
+
+/* ---------- start ---------- */
+applyStatic();
+renderFile();
+renderLabel();
+updateSubmit();
+renderStatus();
+refreshStatus();
+})();
+</script>
+</body>
+</html>
