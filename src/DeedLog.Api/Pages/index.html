@@ -698,3 +698,353 @@ pre.json, pre.cli {
             <li><a href="/public-key"><code dir="ltr">GET /public-key</code></a><span class="muted" data-i18n="apiKey">The log's Ed25519 public key. The CLI accepts this JSON as a key file.</span></li>
             <li><code dir="ltr">GET /proof/inclusion?index=&amp;size=</code><span class="muted" data-i18n="apiIncl">Inclusion proof for one entry in a tree of a given size.</span></li>
             <li><a href="/proof/consistency?from=0"><code dir="ltr">GET /proof/consistency?from=&amp;to=</code></a><span class="muted" data-i18n="apiCons">Consistency proof between two tree sizes.</span></li>
+          </ul>
+        </details>
+      </div>
+    </section>
+  </div>
+</main>
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <div class="footer-top">
+      <a class="footer-brand" href="https://demos.imranemon.xyz/">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+          <rect width="24" height="24" rx="5" fill="var(--logo-bg)"/>
+          <path fill="var(--logo-fg)" d="M4 5H9V7H7.5V17H9V19H4V17H5.5V7H4Z M11 5H20V7H13V11H19V13H13V17H20V19H11Z"/>
+        </svg>
+        <span class="footer-identity"><strong lang="en">Imran Emon</strong></span>
+      </a>
+      <nav class="footer-links" aria-label="Footer" data-i18n-aria="footerNav">
+        <a href="https://shadowdiff.demos.imranemon.xyz/" lang="en">ShadowDiff</a>
+        <a href="https://seathold.demos.imranemon.xyz/" lang="en">SeatHold</a>
+        <a href="https://deedlog.demos.imranemon.xyz/" aria-current="page" lang="en">DeedLog</a>
+        <a href="https://settle.demos.imranemon.xyz/" lang="en">Settle</a>
+        <a href="https://github.com/IMRAN104" lang="en">GitHub</a>
+      </nav>
+    </div>
+    <div class="footer-bottom">
+      <small>© <span id="year" class="numeric">2026</span> <span lang="en">Imran Emon</span></small>
+      <small><span lang="en">DeedLog</span> · <span data-i18n="footerTag">An open-source document transparency log.</span></small>
+    </div>
+  </div>
+</footer>
+<script>
+(() => {
+"use strict";
+
+const MAX_FILE = 50 * 1024 * 1024;
+const MAX_LABEL = 120;
+const FETCH_TIMEOUT = 8000;
+const POST_TIMEOUT = 20000;
+const REFRESH_EVERY = 60000;
+
+const I18N = {
+  en: {
+    title: "DeedLog · Imran Emon",
+    skip: "Skip to main content", brandAria: "Imran Emon portfolio", projectsNav: "Projects", language: "Language",
+    darkMode: "Dark mode", menu: "Projects menu", footerNav: "Footer",
+    footerTag: "An open-source document transparency log.",
+    eyebrow: "Document transparency log", h1: "A record you can check for yourself.",
+    heroSupport: "Prove that a particular version of a document was recorded, without sharing the document itself.",
+    heroSecondary: "DeedLog keeps a permanent history of document fingerprints. A signed receipt lets you check the record independently.",
+    ctaTry: "Try a document", ctaHow: "How it works",
+    techCaption: "SHA-256 fingerprints · Ed25519 signatures · RFC 6962",
+    statusTitle: "Latest signed tree head", statusSub: "A signed summary of everything recorded so far.",
+    sigNotChecked: "Signature not checked here. Use the CLI to check it with a public key you trust.",
+    tryAgain: "Try again",
+    emptyLog: "The log is empty. No documents have been recorded yet. That is a valid state: the log still signs a summary of size zero.",
+    entries: "Entries", signedAt: "Signed at (log's clock)", rootHash: "Root hash", copy: "Copy",
+    copyRoot: "Copy root hash", publicKey: "Public key", copyKey: "Copy public key", keyUnavailable: "Public key unavailable.",
+    signature: "Signature", copySig: "Copy signature",
+    staleNote: "Showing the last successful update. Refresh failed.",
+    lastChecked: "Last checked", lastOk: "Last successful update", refresh: "Refresh",
+    viewJson: "View JSON", viewKeyJson: "Public key JSON",
+    tryEyebrow: "01 / Try it", tryTitle: "Give a document a fingerprint.",
+    tryIntro: "Choose a file to calculate its SHA-256 fingerprint in your browser. The file stays on your device. Recording the fingerprint is optional.",
+    step1: "1. Choose a file", dropHere: "Drop a file here", or: "or", chooseFile: "Choose file", chooseAnother: "Choose another file",
+    fileLimit: "One file of any type, up to 50 MiB. Larger files: use the CLI.",
+    clear: "Clear", fingerprintLabel: "Document fingerprint", copyDigest: "Copy document fingerprint",
+    oneByte: "Change even one byte in the file and its fingerprint will change.",
+    step2: "2. Record its fingerprint", optional: "Optional",
+    step2Intro: "Get a signed receipt that you can download and check later.",
+    labelField: "Label (optional)", labelPh: "Sample document A",
+    labelHint: "Use a fictional label. Leave this blank if you prefer.",
+    warnTitle: "This demo log is public and permanent.",
+    warnBody: "Your fingerprint and any label you enter will be recorded permanently. You cannot edit or delete an entry. Never include names, case numbers, confidential details or sensitive documents.",
+    warnMatch: "Someone who already has a copy of your file could match it to its fingerprint.",
+    consent: "I understand that this creates a permanent public entry that anyone can see.",
+    submit: "Add to public log", submitting: "Recording entry…",
+    receiptTitle: "Entry recorded",
+    receiptIntro: "Save this receipt to check the record later. It contains the fingerprint, entry details, inclusion proof and signed summary. The log has replied; nothing has been verified yet.",
+    entryIndex: "Entry index", fromZero: "(counting from 0)", treeSize: "Tree size", signedAtShort: "Signed at",
+    downloadReceipt: "Download", copyReceipt: "Copy receipt JSON", copyReceiptBtn: "Copy receipt JSON", viewReceipt: "View receipt JSON",
+    keepOriginal: "Keep the original file, this receipt and a trusted copy of the public key. The receipt does not contain your file.",
+    howEyebrow: "02 / How it works", howTitle: "How can you tell if a record has changed?",
+    howIntro: "Imagine a register where new pages can be added, and every published summary can be checked against earlier ones.",
+    flow1: "Document", flow2: "Fingerprint", flow3: "Entry", flow4: "Signed summary",
+    treeTitle: "Example tree with four entries", treeRoot: "Root hash", treeSigned: "Signed", treeEntry: "Entry {n}",
+    treeIllustrative: "Illustrative values, not live data",
+    treeDesc: "Four entries are paired into two branches, and the two branches combine into one root hash, which the log signs. Entry 2 is highlighted with a thick outline. Its path runs up through the right branch to the root. To check that entry 2 is included, you only need the two dashed boxes: entry 3 and the left branch.",
+    legendPath: "Thick outline: path from entry 2 to the root", legendProof: "Dashed outline: inclusion proof",
+    col1Title: "1. Fingerprint the document",
+    col1: "Your browser turns the file into a short string of letters and numbers. You can calculate it again whenever you need to compare versions.",
+    col2Title: "2. Record the fingerprint",
+    col2: "DeedLog adds the fingerprint, the submission time and any label to the end of the register. It signs a summary covering the entries.",
+    col3Title: "3. Check the history",
+    col3: "Your receipt lets you check that your entry was included. Two signed summaries can also be compared to check that earlier records are still in place.",
+    glossaryTitle: "What do these terms mean?",
+    gHash: "Hash", gHashText: "A digital fingerprint calculated from a file. The same file produces the same fingerprint. A change to the file will almost certainly produce a different one.",
+    gLeaf: "Leaf", gLeafText: "One entry in the log. It includes the document fingerprint, the submission time and any extra details you supplied.",
+    gMerkle: "Merkle tree", gMerkleText: "A way of combining fingerprints in pairs until one final fingerprint represents the whole register. This makes individual records efficient to check.",
+    gRoot: "Root hash", gRootText: "The fingerprint at the top of the tree. It summarizes the entries and their order.",
+    gSth: "Signed tree head", gSthText: "A summary containing the number of entries, the root hash and a time, signed with the log's private key. The public key lets you check that signature.",
+    gIncl: "Inclusion proof", gInclText: "A short set of fingerprints that lets you check whether a particular entry belongs to a signed summary. You do not need the entire register.",
+    gCons: "Consistency proof", gConsText: "Evidence that a newer summary preserves all the entries covered by an earlier one, in the same order.",
+    gReceipt: "Receipt", gReceiptText: "A downloadable record containing your entry, its position, an inclusion proof and a signed summary. You can check it offline with the public key.",
+    limitsTitle: "What does this actually prove?",
+    limitsText: "A valid receipt shows that the log signed a summary containing this entry. It cannot establish who wrote the document, whether its contents are true, or whether the log's clock was accurate. Detecting conflicting histories also requires people to compare the summaries they received.",
+    verifyEyebrow: "03 / Independent verification", verifyTitle: "Check a receipt on your own machine.",
+    verifyIntro: "With the DeedLog CLI, you can check the signature, the inclusion proof and the original file without connecting to the log.",
+    copyCli: "Copy CLI command", downloadKey: "Download",
+    keyDownloadReason: "The public key is not available right now. Refresh the log status to try again.",
+    trustNote: "Replace sample.pdf with your file's path. A key downloaded from this same server proves nothing on its own. For independent assurance, confirm the public key through a source you trust, and keep that copy.",
+    exploreApi: "Explore the API",
+    apiEntries: "Adds a fingerprint with optional metadata and returns a receipt. Used by the form above.",
+    apiSth: "The current signed tree head.",
+    apiKey: "The log's Ed25519 public key. The CLI accepts this JSON as a key file.",
+    apiIncl: "Inclusion proof for one entry in a tree of a given size.",
+    apiCons: "Consistency proof between two tree sizes.",
+    checking: "Checking the log…", connected: "Connected", notConnected: "Not connected",
+    headError: "We couldn't load the latest log summary.", invalidResponse: "The log returned an unexpected response.",
+    offline: "You're offline. You can still fingerprint a file locally.",
+    noFile: "No file selected. Nothing has been sent.", reading: "Calculating fingerprint…",
+    ready: "Fingerprint ready. Your file stayed on this device.",
+    tooLarge: "This file is {size}, over the 50 MiB limit. Choose a file up to 50 MiB for this browser demo, or use the CLI for larger files.",
+    readFail: "We couldn't read this file. Choose it again or try another file.",
+    noCrypto: "Local fingerprinting requires a supported browser and HTTPS or localhost.",
+    bytes: "{n} bytes", kib: "{n} KiB", mib: "{n} MiB",
+    labelCount: "{n} of {max} characters", labelTooLong: "The label can be at most {max} characters. It has {n} now.",
+    reasonNoFile: "Choose a file first.", reasonHashing: "Wait for the fingerprint.",
+    reasonConsent: "Tick the box above to confirm.", reasonLabel: "Shorten the label.",
+    reasonSubmitting: "Recording the entry. The file and label are locked until it finishes.",
+    err400: "The log did not accept this entry.", err413: "The entry is too large. Shorten the label.",
+    err415: "The page sent the entry in the wrong format. Reload the page and try again.",
+    err503: "The log is not accepting entries right now. Try again later.",
+    errOther: "The log returned an unexpected response (HTTP {status}).",
+    errUnconfirmed: "We couldn't confirm whether your entry was recorded.",
+    errMismatch: "The log's reply did not match the fingerprint that was sent.",
+    errUnconfirmedExtra: "The reply was lost or could not be read, so the entry may have been recorded. Submitting again may create a duplicate. This page will not retry on its own. If you still want to submit, tick the box again.",
+    serverSaid: "Message from the server (not translated):",
+    copied: "Copied", copiedAnnounce: "{name} copied.",
+    copyFailed: "Couldn't copy {name}. The value is selected: copy it manually.",
+    copyRootName: "Root hash", copyKeyName: "Public key", copySigName: "Signature",
+    copyDigestName: "Document fingerprint", copyReceiptName: "Receipt JSON", copyCliName: "CLI command",
+    receiptAnnounce: "Entry recorded. Your receipt is ready to download.",
+    dateUtc: "{date} UTC"
+  },
+  bn: {
+    title: "DeedLog · নথির স্বচ্ছতা লগ · Imran Emon",
+    skip: "মূল অংশে যান", brandAria: "Imran Emon-এর পোর্টফোলিও", projectsNav: "প্রজেক্ট", language: "ভাষা",
+    darkMode: "ডার্ক মোড", menu: "প্রজেক্টের মেনু", footerNav: "ফুটার",
+    footerTag: "নথির স্বচ্ছতার জন্য একটি ওপেন-সোর্স লগ।",
+    eyebrow: "নথির স্বচ্ছতা লগ", h1: "এমন রেকর্ড, যা আপনি নিজেই যাচাই করতে পারেন।",
+    heroSupport: "নথিটি কাউকে না দিয়েই প্রমাণ করুন যে এর একটি নির্দিষ্ট সংস্করণ রেকর্ড করা হয়েছিল।",
+    heroSecondary: "DeedLog নথির ফিঙ্গারপ্রিন্টের একটি স্থায়ী ইতিহাস রাখে। স্বাক্ষর করা রসিদ দিয়ে আপনি নিজেই রেকর্ডটি যাচাই করতে পারবেন।",
+    ctaTry: "একটি নথি দিয়ে দেখুন", ctaHow: "কীভাবে কাজ করে",
+    techCaption: "SHA-256 ফিঙ্গারপ্রিন্ট · Ed25519 স্বাক্ষর · RFC 6962",
+    statusTitle: "সর্বশেষ স্বাক্ষরিত ট্রি হেড", statusSub: "এ পর্যন্ত যা কিছু রেকর্ড হয়েছে, তার একটি স্বাক্ষরিত সারাংশ।",
+    sigNotChecked: "এই পেজ স্বাক্ষর যাচাই করে না। আপনার বিশ্বস্ত পাবলিক কী দিয়ে CLI-তে যাচাই করুন।",
+    tryAgain: "আবার চেষ্টা করুন",
+    emptyLog: "লগটি খালি। এখনো কোনো নথি রেকর্ড হয়নি। এটি স্বাভাবিক অবস্থা: খালি লগেরও একটি স্বাক্ষরিত সারাংশ থাকে।",
+    entries: "এন্ট্রি", signedAt: "স্বাক্ষরের সময় (লগের ঘড়ি অনুযায়ী)", rootHash: "রুট হ্যাশ", copy: "কপি",
+    copyRoot: "রুট হ্যাশ কপি করুন", publicKey: "পাবলিক কী", copyKey: "পাবলিক কী কপি করুন", keyUnavailable: "পাবলিক কী পাওয়া যাচ্ছে না।",
+    signature: "স্বাক্ষর", copySig: "স্বাক্ষর কপি করুন",
+    staleNote: "শেষ সফল আপডেটের তথ্য দেখানো হচ্ছে। রিফ্রেশ হয়নি।",
+    lastChecked: "শেষবার দেখা হয়েছে", lastOk: "শেষ সফল আপডেট", refresh: "রিফ্রেশ",
+    viewJson: "JSON দেখুন", viewKeyJson: "পাবলিক কী-এর JSON",
+    tryEyebrow: "০১ / চেষ্টা করুন", tryTitle: "একটি নথির ফিঙ্গারপ্রিন্ট তৈরি করুন।",
+    tryIntro: "একটি ফাইল বেছে নিন। আপনার ব্রাউজারেই এর SHA-256 ফিঙ্গারপ্রিন্ট হিসাব হবে। ফাইলটি আপনার ডিভাইসেই থাকবে। ফিঙ্গারপ্রিন্ট রেকর্ড করা ঐচ্ছিক।",
+    step1: "১. একটি ফাইল বেছে নিন", dropHere: "ফাইলটি এখানে টেনে আনুন", or: "অথবা", chooseFile: "ফাইল বেছে নিন", chooseAnother: "অন্য ফাইল বেছে নিন",
+    fileLimit: "যেকোনো ধরনের একটি ফাইল, সর্বোচ্চ ৫০ MiB। এর চেয়ে বড় ফাইলের জন্য CLI ব্যবহার করুন।",
+    clear: "সরিয়ে দিন", fingerprintLabel: "নথির ফিঙ্গারপ্রিন্ট", copyDigest: "নথির ফিঙ্গারপ্রিন্ট কপি করুন",
+    oneByte: "ফাইলের একটি বাইটও বদলালে ফিঙ্গারপ্রিন্ট বদলে যাবে।",
+    step2: "২. ফিঙ্গারপ্রিন্ট রেকর্ড করুন", optional: "ঐচ্ছিক",
+    step2Intro: "একটি স্বাক্ষরিত রসিদ পাবেন। এটি ডাউনলোড করে পরে যাচাই করতে পারবেন।",
+    labelField: "লেবেল (ঐচ্ছিক)", labelPh: "নমুনা নথি ক",
+    labelHint: "কাল্পনিক লেবেল দিন। চাইলে ফাঁকা রাখতে পারেন।",
+    warnTitle: "এই ডেমো লগ সবার জন্য খোলা এবং স্থায়ী।",
+    warnBody: "আপনার ফিঙ্গারপ্রিন্ট আর লেবেল স্থায়ীভাবে রেকর্ড হবে। কোনো এন্ট্রি বদলানো বা মোছা যায় না। নাম, মামলার নম্বর, গোপন তথ্য বা সংবেদনশীল নথি কখনো দেবেন না।",
+    warnMatch: "যার কাছে আগে থেকেই আপনার ফাইলের কপি আছে, তিনি ফিঙ্গারপ্রিন্ট মিলিয়ে ফাইলটি চিনে ফেলতে পারেন।",
+    consent: "আমি বুঝেছি যে এই তথ্য স্থায়ীভাবে লগে থাকবে এবং সবাই তা দেখতে পারবে।",
+    submit: "পাবলিক লগে যোগ করুন", submitting: "এন্ট্রি রেকর্ড হচ্ছে…",
+    receiptTitle: "এন্ট্রি রেকর্ড হয়েছে",
+    receiptIntro: "পরে যাচাই করার জন্য রসিদটি রেখে দিন। এতে ফিঙ্গারপ্রিন্ট, এন্ট্রির বিবরণ, ইনক্লুশন প্রুফ আর স্বাক্ষরিত সারাংশ আছে। লগ উত্তর দিয়েছে, তবে এখনো কিছু যাচাই করা হয়নি।",
+    entryIndex: "এন্ট্রির ক্রমিক নম্বর", fromZero: "(০ থেকে গোনা)", treeSize: "ট্রির আকার", signedAtShort: "স্বাক্ষরের সময়",
+    downloadReceipt: "ডাউনলোড করুন", copyReceipt: "রসিদের JSON কপি করুন", copyReceiptBtn: "রসিদের JSON কপি করুন", viewReceipt: "রসিদের JSON দেখুন",
+    keepOriginal: "মূল ফাইল, এই রসিদ আর পাবলিক কী-এর একটি বিশ্বস্ত কপি রেখে দিন। রসিদে আপনার ফাইল থাকে না।",
+    howEyebrow: "০২ / কীভাবে কাজ করে", howTitle: "রেকর্ড বদলে গেছে কি না, কীভাবে বুঝবেন?",
+    howIntro: "একটি রেজিস্টার খাতার কথা ভাবুন। এতে শুধু নতুন পাতা যোগ করা যায়। প্রতিটি প্রকাশিত সারাংশ আগেরগুলোর সঙ্গে মিলিয়ে দেখা যায়।",
+    flow1: "নথি", flow2: "ফিঙ্গারপ্রিন্ট", flow3: "এন্ট্রি", flow4: "স্বাক্ষরিত সারাংশ",
+    treeTitle: "চারটি এন্ট্রির একটি উদাহরণ ট্রি", treeRoot: "রুট হ্যাশ", treeSigned: "স্বাক্ষরিত", treeEntry: "এন্ট্রি {n}",
+    treeIllustrative: "উদাহরণের মান, লাইভ ডেটা নয়",
+    treeDesc: "চারটি এন্ট্রি জোড়ায় জোড়ায় মিলে দুটি শাখা হয়। দুটি শাখা মিলে হয় একটি রুট হ্যাশ, আর লগ তাতে স্বাক্ষর করে। এন্ট্রি ২ মোটা দাগে চিহ্নিত। এর পথ ডান শাখা হয়ে রুট পর্যন্ত গেছে। এন্ট্রি ২ আছে কি না যাচাই করতে শুধু ভাঙা দাগের দুটি বাক্স লাগে: এন্ট্রি ৩ আর বাম শাখা।",
+    legendPath: "মোটা দাগ: এন্ট্রি ২ থেকে রুট পর্যন্ত পথ", legendProof: "ভাঙা দাগ: ইনক্লুশন প্রুফ",
+    col1Title: "১. নথির ফিঙ্গারপ্রিন্ট নিন",
+    col1: "আপনার ব্রাউজার ফাইলটিকে অক্ষর আর সংখ্যার একটি ছোট সারিতে বদলে দেয়। সংস্করণ মেলাতে চাইলে যেকোনো সময় আবার হিসাব করতে পারবেন।",
+    col2Title: "২. ফিঙ্গারপ্রিন্ট রেকর্ড করুন",
+    col2: "DeedLog ফিঙ্গারপ্রিন্ট, জমা দেওয়ার সময় আর লেবেল রেজিস্টারের শেষে যোগ করে। তারপর সব এন্ট্রির একটি সারাংশে স্বাক্ষর করে।",
+    col3Title: "৩. ইতিহাস যাচাই করুন",
+    col3: "রসিদ দিয়ে দেখতে পারবেন যে আপনার এন্ট্রি লগে আছে। দুটি স্বাক্ষরিত সারাংশ মিলিয়েও দেখা যায় যে আগের রেকর্ডগুলো ঠিক জায়গায় আছে।",
+    glossaryTitle: "এই শব্দগুলোর মানে কী?",
+    gHash: "হ্যাশ", gHashText: "ফাইল থেকে হিসাব করা একটি ডিজিটাল ফিঙ্গারপ্রিন্ট। একই ফাইল থেকে সবসময় একই ফিঙ্গারপ্রিন্ট আসে। ফাইলে কিছু বদলালে প্রায় নিশ্চিতভাবেই অন্য ফিঙ্গারপ্রিন্ট আসবে।",
+    gLeaf: "লিফ", gLeafText: "লগের একটি এন্ট্রি। এতে থাকে নথির ফিঙ্গারপ্রিন্ট, জমা দেওয়ার সময় আর আপনার দেওয়া বাড়তি তথ্য।",
+    gMerkle: "মার্কল ট্রি", gMerkleText: "ফিঙ্গারপ্রিন্টগুলো জোড়ায় জোড়ায় মেলানোর একটি পদ্ধতি। শেষে একটি ফিঙ্গারপ্রিন্ট পুরো রেজিস্টারকে বোঝায়। এতে আলাদা আলাদা রেকর্ড সহজে যাচাই করা যায়।",
+    gRoot: "রুট হ্যাশ", gRootText: "ট্রির একদম ওপরের ফিঙ্গারপ্রিন্ট। এটি সব এন্ট্রি আর তাদের ক্রমের সারাংশ।",
+    gSth: "স্বাক্ষরিত ট্রি হেড", gSthText: "একটি সারাংশ, যাতে এন্ট্রির সংখ্যা, রুট হ্যাশ আর একটি সময় থাকে। লগের প্রাইভেট কী দিয়ে এতে স্বাক্ষর করা হয়। পাবলিক কী দিয়ে সেই স্বাক্ষর যাচাই করা যায়।",
+    gIncl: "ইনক্লুশন প্রুফ", gInclText: "কয়েকটি ফিঙ্গারপ্রিন্টের ছোট একটি তালিকা। এ দিয়ে যাচাই করা যায় যে একটি নির্দিষ্ট এন্ট্রি কোনো স্বাক্ষরিত সারাংশের অংশ। পুরো রেজিস্টার লাগে না।",
+    gCons: "কনসিস্টেন্সি প্রুফ", gConsText: "প্রমাণ যে নতুন সারাংশে আগের সারাংশের সব এন্ট্রি একই ক্রমে আছে।",
+    gReceipt: "রসিদ", gReceiptText: "ডাউনলোড করা যায় এমন একটি রেকর্ড। এতে থাকে আপনার এন্ট্রি, তার অবস্থান, একটি ইনক্লুশন প্রুফ আর একটি স্বাক্ষরিত সারাংশ। পাবলিক কী দিয়ে অফলাইনে এটি যাচাই করা যায়।",
+    limitsTitle: "এটা আসলে কী প্রমাণ করে?",
+    limitsText: "বৈধ রসিদ দেখায় যে লগ এমন একটি সারাংশে স্বাক্ষর করেছে, যাতে এই এন্ট্রি আছে। নথিটি কে লিখেছেন, এর কথা সত্য কি না, বা লগের ঘড়ি ঠিক ছিল কি না, তা এটি প্রমাণ করে না। পরস্পরবিরোধী ইতিহাস ধরতে হলে মানুষকে নিজেদের পাওয়া সারাংশগুলো মিলিয়ে দেখতে হবে।",
+    verifyEyebrow: "০৩ / স্বাধীন যাচাই", verifyTitle: "নিজের কম্পিউটারে রসিদ যাচাই করুন।",
+    verifyIntro: "DeedLog CLI দিয়ে লগের সঙ্গে সংযোগ ছাড়াই স্বাক্ষর, ইনক্লুশন প্রুফ আর মূল ফাইল যাচাই করা যায়।",
+    copyCli: "CLI কমান্ড কপি করুন", downloadKey: "ডাউনলোড করুন",
+    keyDownloadReason: "পাবলিক কী এখন পাওয়া যাচ্ছে না। আবার চেষ্টা করতে লগের অবস্থা রিফ্রেশ করুন।",
+    trustNote: "sample.pdf-এর জায়গায় আপনার ফাইলের পাথ দিন। এই একই সার্ভার থেকে নেওয়া কী একা কিছু প্রমাণ করে না। নিশ্চিত হতে বিশ্বস্ত কোনো উৎস থেকে পাবলিক কী মিলিয়ে নিন, আর সেই কপিটি রেখে দিন।",
+    exploreApi: "API দেখুন",
+    apiEntries: "ঐচ্ছিক মেটাডেটাসহ একটি ফিঙ্গারপ্রিন্ট যোগ করে এবং রসিদ ফেরত দেয়। ওপরের ফর্ম এটিই ব্যবহার করে।",
+    apiSth: "বর্তমান স্বাক্ষরিত ট্রি হেড।",
+    apiKey: "লগের Ed25519 পাবলিক কী। CLI এই JSON-কে কী ফাইল হিসেবে নেয়।",
+    apiIncl: "নির্দিষ্ট আকারের ট্রিতে একটি এন্ট্রির ইনক্লুশন প্রুফ।",
+    apiCons: "ট্রির দুটি আকারের মধ্যে কনসিস্টেন্সি প্রুফ।",
+    checking: "লগ দেখা হচ্ছে…", connected: "সংযুক্ত", notConnected: "সংযোগ নেই",
+    headError: "লগের সর্বশেষ সারাংশ লোড করা যায়নি।", invalidResponse: "লগ অপ্রত্যাশিত উত্তর দিয়েছে।",
+    offline: "আপনি অফলাইনে আছেন। তবু ফাইলের ফিঙ্গারপ্রিন্ট এখানেই হিসাব করতে পারবেন।",
+    noFile: "কোনো ফাইল বাছা হয়নি। কিছুই পাঠানো হয়নি।", reading: "ফিঙ্গারপ্রিন্ট হিসাব হচ্ছে…",
+    ready: "ফিঙ্গারপ্রিন্ট তৈরি। আপনার ফাইল এই ডিভাইসেই আছে।",
+    tooLarge: "ফাইলটির আকার {size}, যা ৫০ MiB-এর বেশি। এই ব্রাউজার ডেমোতে ৫০ MiB পর্যন্ত ফাইল বেছে নিন। বড় ফাইলের জন্য CLI ব্যবহার করুন।",
+    readFail: "ফাইলটি পড়া যায়নি। আবার বেছে নিন অথবা অন্য ফাইল দিয়ে চেষ্টা করুন।",
+    noCrypto: "এখানে ফিঙ্গারপ্রিন্ট হিসাব করতে সমর্থিত ব্রাউজার আর HTTPS বা localhost লাগবে।",
+    bytes: "{n} বাইট", kib: "{n} KiB", mib: "{n} MiB",
+    labelCount: "{max}টির মধ্যে {n}টি অক্ষর", labelTooLong: "লেবেলে সর্বোচ্চ {max}টি অক্ষর রাখা যায়। এখন আছে {n}টি।",
+    reasonNoFile: "আগে একটি ফাইল বেছে নিন।", reasonHashing: "ফিঙ্গারপ্রিন্ট তৈরি হওয়া পর্যন্ত অপেক্ষা করুন।",
+    reasonConsent: "নিশ্চিত করতে ওপরের ঘরে টিক দিন।", reasonLabel: "লেবেল ছোট করুন।",
+    reasonSubmitting: "এন্ট্রি রেকর্ড হচ্ছে। শেষ না হওয়া পর্যন্ত ফাইল আর লেবেল বদলানো যাবে না।",
+    err400: "লগ এই এন্ট্রি নেয়নি।", err413: "এন্ট্রিটি খুব বড়। লেবেল ছোট করুন।",
+    err415: "পেজটি ভুল ফরম্যাটে এন্ট্রি পাঠিয়েছে। পেজ রিলোড করে আবার চেষ্টা করুন।",
+    err503: "লগ এখন নতুন এন্ট্রি নিচ্ছে না। পরে আবার চেষ্টা করুন।",
+    errOther: "লগ অপ্রত্যাশিত উত্তর দিয়েছে (HTTP {status})।",
+    errUnconfirmed: "এন্ট্রি রেকর্ড হয়েছে কি না, নিশ্চিত হওয়া যায়নি।",
+    errMismatch: "লগের উত্তর পাঠানো ফিঙ্গারপ্রিন্টের সঙ্গে মেলেনি।",
+    errUnconfirmedExtra: "উত্তর পৌঁছায়নি বা পড়া যায়নি, তাই এন্ট্রিটি হয়তো রেকর্ড হয়ে গেছে। আবার জমা দিলে একই এন্ট্রি দুবার হতে পারে। এই পেজ নিজে থেকে আর চেষ্টা করবে না। তবু জমা দিতে চাইলে আবার টিক দিন।",
+    serverSaid: "সার্ভারের বার্তা (অনুবাদ করা হয়নি):",
+    copied: "কপি হয়েছে", copiedAnnounce: "{name} কপি হয়েছে।",
+    copyFailed: "{name} কপি করা যায়নি। মানটি সিলেক্ট করা আছে, নিজে কপি করে নিন।",
+    copyRootName: "রুট হ্যাশ", copyKeyName: "পাবলিক কী", copySigName: "স্বাক্ষর",
+    copyDigestName: "নথির ফিঙ্গারপ্রিন্ট", copyReceiptName: "রসিদের JSON", copyCliName: "CLI কমান্ড",
+    receiptAnnounce: "এন্ট্রি রেকর্ড হয়েছে। রসিদ ডাউনলোডের জন্য তৈরি।",
+    dateUtc: "{date} UTC"
+  }
+};
+const $ = (id) => document.getElementById(id);
+const root = document.documentElement;
+const HEX64 = /^[0-9a-f]{64}$/i;
+const B64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
+/* ---------- i18n ---------- */
+let lang = root.lang === "bn" ? "bn" : "en";
+const locale = () => (lang === "bn" ? "bn-BD" : "en-GB");
+
+function t(key, params) {
+  let s = (I18N[lang] && I18N[lang][key]) ?? I18N.en[key] ?? key;
+  if (params) {
+    s = s.replace(/\{(\w+)\}/g, (m, k) => {
+      const v = params[k];
+      return v === undefined ? m : String(typeof v === "function" ? v() : v);
+    });
+  }
+  return s;
+}
+const fmtNum = (n) => new Intl.NumberFormat(locale()).format(n);
+function fmtDate(ms) {
+  const d = new Date(ms);
+  if (!Number.isFinite(ms) || isNaN(d.getTime())) return "—";
+  const s = new Intl.DateTimeFormat(locale(), {
+    year: "numeric", month: "short", day: "numeric",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZone: "UTC"
+  }).format(d);
+  return t("dateUtc", { date: s });
+}
+function fmtSize(b) {
+  const nf = new Intl.NumberFormat(locale(), { maximumFractionDigits: 1 });
+  if (b < 1024) return t("bytes", { n: fmtNum(b) });
+  if (b < 1024 * 1024) return t("kib", { n: nf.format(b / 1024) });
+  return t("mib", { n: nf.format(b / 1048576) });
+}
+
+// Messages set from code are remembered by key so a language switch can re-render them in place.
+const bound = new Map();
+function say(el, key, params) {
+  if (!key) { bound.delete(el); el.textContent = ""; return; }
+  bound.set(el, { key, params });
+  el.textContent = t(key, params);
+}
+function setText(el, value) {
+  // Only touch the DOM when the value changes, so refreshes keep the visitor's text selection.
+  if (el.textContent !== value) el.textContent = value;
+}
+
+function applyStatic() {
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    const n = el.dataset.n;
+    el.textContent = t(el.dataset.i18n, n !== undefined ? { n: fmtNum(Number(n)) } : null);
+  });
+  document.querySelectorAll("[data-i18n-aria]").forEach((el) => el.setAttribute("aria-label", t(el.dataset.i18nAria)));
+  document.querySelectorAll("[data-i18n-ph]").forEach((el) => el.setAttribute("placeholder", t(el.dataset.i18nPh)));
+  document.title = t("title");
+  bound.forEach((v, el) => { el.textContent = t(v.key, v.params); });
+  $("year").textContent = new Intl.NumberFormat(locale(), { useGrouping: false }).format(new Date().getFullYear());
+}
+
+const langSelect = $("language");
+langSelect.value = lang;
+langSelect.addEventListener("change", () => {
+  lang = langSelect.value === "bn" ? "bn" : "en";
+  root.lang = lang;
+  try { localStorage.setItem("ie.lang", lang); } catch (e) {}
+  applyStatic();
+  renderStatus();
+  renderFile();
+  renderLabel();
+  renderReceipt();
+  updateSubmit();
+});
+
+/* ---------- theme ---------- */
+const toggle = $("theme-toggle");
+const mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+let explicitTheme = null;
+try {
+  const stored = localStorage.getItem("ie.theme");
+  if (stored === "light" || stored === "dark") explicitTheme = stored;
+} catch (e) {}
+function applyTheme(theme) {
+  root.dataset.theme = theme;
+  toggle.setAttribute("aria-pressed", String(theme === "dark"));
+  $("icon-moon").hidden = theme === "dark";
+  $("icon-sun").hidden = theme !== "dark";
+  $("theme-color").setAttribute("content", theme === "dark" ? "#111827" : "#ffffff");
+}
+applyTheme(root.dataset.theme === "dark" ? "dark" : "light");
+toggle.addEventListener("click", () => {
+  explicitTheme = root.dataset.theme === "dark" ? "light" : "dark";
+  applyTheme(explicitTheme);
+  try { localStorage.setItem("ie.theme", explicitTheme); } catch (e) {}
+});
+if (mq) {
+  const onSystem = (e) => { if (!explicitTheme) applyTheme(e.matches ? "dark" : "light"); };
+  if (mq.addEventListener) mq.addEventListener("change", onSystem); else if (mq.addListener) mq.addListener(onSystem);
+}
+
+/* ---------- mobile project menu ---------- */
+const menuBtn = $("menu-toggle");
