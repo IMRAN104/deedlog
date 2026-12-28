@@ -2,6 +2,10 @@
 
 A tamper-evident, append-only audit log for legal documents, built on the Certificate Transparency Merkle tree (RFC 6962).
 
+**Live demo:** [wake page](https://fcho4mcew4r6qzguudpxykah3e0orhjn.lambda-url.ap-southeast-2.on.aws/) then https://deedlog.13-239-163-25.sslip.io/sth
+
+The demo server sleeps when idle to save cost, so press the wake button first and give it a minute.
+
 [![CI](https://github.com/IMRAN104/deedlog/actions/workflows/ci.yml/badge.svg)](https://github.com/IMRAN104/deedlog/actions/workflows/ci.yml)
 ![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
