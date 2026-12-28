@@ -1048,3 +1048,353 @@ if (mq) {
 
 /* ---------- mobile project menu ---------- */
 const menuBtn = $("menu-toggle");
+const nav = $("primary-nav");
+function setMenu(open) {
+  nav.dataset.open = String(open);
+  menuBtn.setAttribute("aria-expanded", String(open));
+}
+menuBtn.addEventListener("click", () => setMenu(nav.dataset.open !== "true"));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && nav.dataset.open === "true") { setMenu(false); menuBtn.focus(); }
+});
+
+/* ---------- announcements ---------- */
+const live = $("live");
+let liveTimer = 0;
+function announce(text) {
+  live.textContent = "";
+  clearTimeout(liveTimer);
+  liveTimer = setTimeout(() => { live.textContent = text; }, 60);
+}
+
+/* ---------- live status ---------- */
+const st = { head: null, key: null, keyText: null, headFail: null, keyFail: false, checkedAt: null, headOkAt: null, loading: false, gen: 0 };
+
+function validHead(j) {
+  return !!j && typeof j === "object" && Number.isSafeInteger(j.treeSize) && j.treeSize >= 0 &&
+    typeof j.rootHash === "string" && HEX64.test(j.rootHash) && Number.isFinite(j.timestamp) &&
+    typeof j.signature === "string" && B64.test(j.signature);
+}
+function validKey(j) {
+  return !!j && typeof j === "object" && typeof j.publicKey === "string" && B64.test(j.publicKey) && typeof j.algorithm === "string";
+}
+async function getJson(url, signal) {
+  let res;
+  try {
+    res = await fetch(url, { cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" }, signal });
+  } catch (e) { throw { kind: "net" }; }
+  if (!res.ok) throw { kind: res.status >= 500 ? "net" : "invalid" };
+  const text = await res.text();
+  try { return { j: JSON.parse(text), text }; } catch (e) { throw { kind: "invalid" }; }
+}
+
+async function refreshStatus() {
+  const gen = ++st.gen;
+  st.loading = true;
+  renderStatus();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT);
+  const [h, k] = await Promise.allSettled([getJson("/sth", ctrl.signal), getJson("/public-key", ctrl.signal)]);
+  clearTimeout(timer);
+  if (gen !== st.gen) return; // a newer refresh has started; ignore this late result
+  st.loading = false;
+  st.checkedAt = Date.now();
+  if (h.status === "fulfilled" && validHead(h.value.j)) {
+    st.head = h.value.j; st.headFail = null; st.headOkAt = st.checkedAt;
+  } else {
+    st.headFail = h.status === "fulfilled" || (h.reason && h.reason.kind === "invalid") ? "invalid" : "net";
+  }
+  if (k.status === "fulfilled" && validKey(k.value.j)) {
+    st.key = k.value.j; st.keyText = k.value.text; st.keyFail = false;
+  } else {
+    st.keyFail = true;
+  }
+  renderStatus();
+}
+
+function renderStatus() {
+  const first = st.checkedAt === null;
+  const badge = $("conn-badge");
+  if (first) {
+    badge.className = "badge badge-neutral";
+    $("conn-dot").className = "dot dot-hollow";
+    say($("conn-text"), "checking");
+  } else if (st.headFail) {
+    badge.className = "badge badge-danger";
+    $("conn-dot").className = "dot dot-hollow";
+    say($("conn-text"), "notConnected");
+  } else {
+    badge.className = "badge badge-neutral";
+    $("conn-dot").className = "dot";
+    say($("conn-text"), "connected");
+  }
+
+  const refreshBtn = $("status-refresh");
+  refreshBtn.setAttribute("aria-busy", String(st.loading));
+  $("status-retry").setAttribute("aria-busy", String(st.loading));
+
+  const showError = !first && !!st.headFail;
+  $("status-error").hidden = !showError;
+  if (showError) {
+    say($("status-error-text"), navigator.onLine === false ? "offline" : st.headFail === "invalid" ? "invalidResponse" : "headError");
+  }
+  $("stale-note").hidden = !(showError && st.head);
+
+  const h = st.head;
+  const stale = !!st.headFail;
+  if (h) {
+    setText($("sth-size"), fmtNum(h.treeSize));
+    setText($("sth-time"), fmtDate(h.timestamp));
+    setText($("sth-root"), h.rootHash);
+    setText($("sth-sig"), h.signature);
+    $("status-empty").hidden = h.treeSize !== 0;
+  } else if (!first) {
+    setText($("sth-size"), "—");
+    setText($("sth-time"), "—");
+    $("status-empty").hidden = true;
+  }
+  ["sth-size", "sth-time", "sth-root", "sth-sig"].forEach((id) => $(id).classList.toggle("stale-text", stale && !!h));
+  document.querySelectorAll('[data-copy="sth-root"], [data-copy="sth-sig"]').forEach((b) => { b.disabled = !h; });
+
+  if (st.key) setText($("pk-value"), st.key.publicKey);
+  $("pk-value").classList.toggle("stale-text", st.keyFail);
+  $("pk-error").hidden = first || !st.keyFail;
+  document.querySelector('[data-copy="pk-value"]').disabled = !st.key;
+  const keyOk = !!st.key && !st.keyFail;
+  $("pk-download").disabled = !keyOk;
+  $("pk-download-reason").hidden = keyOk || first;
+
+  setText($("last-checked"), st.checkedAt ? fmtDate(st.checkedAt) : "—");
+  $("last-ok-row").hidden = !(stale && st.headOkAt);
+  if (st.headOkAt) setText($("last-ok"), fmtDate(st.headOkAt));
+}
+
+function onRefreshClick() { if (!st.loading) refreshStatus(); }
+$("status-refresh").addEventListener("click", onRefreshClick);
+$("status-retry").addEventListener("click", onRefreshClick);
+setInterval(() => {
+  if (document.visibilityState === "visible" && !st.loading) refreshStatus();
+}, REFRESH_EVERY);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && !st.loading && (!st.checkedAt || Date.now() - st.checkedAt > REFRESH_EVERY)) refreshStatus();
+});
+window.addEventListener("online", renderStatus);
+window.addEventListener("offline", renderStatus);
+
+/* ---------- local hashing ---------- */
+const fileInput = $("file-input");
+const chooseBtn = $("choose-file");
+const clearBtn = $("clear-file");
+const dropzone = $("dropzone");
+const labelInput = $("label-input");
+const consent = $("consent");
+const submitBtn = $("submit-btn");
+const f = { file: null, name: "", size: 0, digest: null, state: "empty", token: 0 };
+let submitting = false;
+let receipt = null;
+
+const hasCrypto = () => !!(window.crypto && window.crypto.subtle && typeof window.crypto.subtle.digest === "function");
+function readBytes(file) {
+  if (typeof file.arrayBuffer === "function") return file.arrayBuffer();
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+    r.readAsArrayBuffer(file);
+  });
+}
+const toHex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+
+function selectFile(file) {
+  if (submitting) return;
+  const token = ++f.token; // any read still running for an older file is now ignored
+  f.file = file || null;
+  f.digest = null;
+  consent.checked = false;
+  hideSubmitError();
+  if (!file) {
+    f.state = "empty"; f.name = ""; f.size = 0;
+    renderFile(); updateSubmit();
+    return;
+  }
+  f.name = file.name || "";
+  f.size = file.size;
+  if (file.size > MAX_FILE) {
+    f.state = "tooLarge";
+  } else if (!hasCrypto()) {
+    f.state = "noCrypto";
+  } else {
+    f.state = "reading";
+  }
+  renderFile(); updateSubmit();
+  announce($("hash-status").textContent);
+  if (f.state !== "reading") return;
+  readBytes(file)
+    .then((buf) => window.crypto.subtle.digest("SHA-256", buf))
+    .then((d) => {
+      if (token !== f.token) return;
+      f.digest = toHex(d);
+      f.state = "ready";
+      renderFile(); updateSubmit();
+      announce(t("ready"));
+    }, () => {
+      if (token !== f.token) return;
+      f.state = "readFail";
+      renderFile(); updateSubmit();
+      announce(t("readFail"));
+    });
+}
+
+function renderFile() {
+  $("file-info").hidden = !f.file;
+  if (f.file) {
+    setText($("file-name"), f.name);
+    setText($("file-size"), fmtSize(f.size));
+  }
+  const status = $("hash-status");
+  const keys = { empty: "noFile", reading: "reading", ready: "ready", tooLarge: "tooLarge", readFail: "readFail", noCrypto: "noCrypto" };
+  say(status, keys[f.state], f.state === "tooLarge" ? { size: () => fmtSize(f.size) } : null);
+  status.className = ["tooLarge", "readFail", "noCrypto"].includes(f.state) ? "field-error" : "muted";
+  $("digest-box").hidden = f.state !== "ready";
+  setText($("digest"), f.digest || "");
+  say($("choose-label"), f.file ? "chooseAnother" : "chooseFile");
+}
+
+chooseBtn.addEventListener("click", () => { if (!submitting) fileInput.click(); });
+fileInput.addEventListener("change", () => {
+  const file = fileInput.files && fileInput.files[0];
+  selectFile(file || null);
+  fileInput.value = "";
+});
+clearBtn.addEventListener("click", () => { selectFile(null); chooseBtn.focus(); });
+
+// Dropping a file anywhere else would make the browser open it and leave the page.
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => e.preventDefault());
+["dragenter", "dragover"].forEach((type) => dropzone.addEventListener(type, (e) => {
+  e.preventDefault();
+  if (!submitting) dropzone.dataset.over = "true";
+}));
+["dragleave", "dragend"].forEach((type) => dropzone.addEventListener(type, () => { dropzone.dataset.over = "false"; }));
+dropzone.addEventListener("drop", (e) => {
+  e.preventDefault();
+  dropzone.dataset.over = "false";
+  if (submitting) return;
+  const files = e.dataTransfer && e.dataTransfer.files;
+  selectFile(files && files.length > 0 ? files[0] : null);
+});
+
+/* ---------- label and consent ---------- */
+const labelLength = () => Array.from(labelInput.value).length; // code points, so Bengali text is not split
+function renderLabel() {
+  const n = labelLength();
+  say($("label-count"), "labelCount", { n: () => fmtNum(labelLength()), max: () => fmtNum(MAX_LABEL) });
+  const over = n > MAX_LABEL;
+  labelInput.setAttribute("aria-invalid", String(over));
+  $("label-error").hidden = !over;
+  if (over) say($("label-error"), "labelTooLong", { n: () => fmtNum(labelLength()), max: () => fmtNum(MAX_LABEL) });
+}
+labelInput.addEventListener("input", () => {
+  consent.checked = false; // the visitor agreed to publish a specific label
+  renderLabel(); updateSubmit();
+});
+consent.addEventListener("change", updateSubmit);
+
+function submitBlocker() {
+  if (submitting) return "reasonSubmitting";
+  if (f.state === "reading") return "reasonHashing";
+  if (f.state !== "ready" || !f.digest) return "reasonNoFile";
+  if (labelLength() > MAX_LABEL) return "reasonLabel";
+  if (!consent.checked) return "reasonConsent";
+  return null;
+}
+function updateSubmit() {
+  const reason = submitBlocker();
+  submitBtn.disabled = reason !== null;
+  submitBtn.setAttribute("aria-busy", String(submitting));
+  say($("submit-label"), submitting ? "submitting" : "submit");
+  say($("submit-reason"), reason);
+  chooseBtn.disabled = submitting;
+  clearBtn.disabled = submitting;
+  labelInput.readOnly = submitting;
+  consent.disabled = submitting;
+  dropzone.setAttribute("aria-disabled", String(submitting));
+}
+
+/* ---------- submission ---------- */
+function hideSubmitError() {
+  $("submit-error").hidden = true;
+  say($("submit-error-text"), null);
+  say($("submit-error-extra"), null);
+  $("submit-error-extra").hidden = true;
+  $("submit-error-detail-row").hidden = true;
+  $("submit-error-detail").textContent = "";
+}
+function showSubmitError(key, params, detail, unconfirmed) {
+  say($("submit-error-text"), key, params);
+  $("submit-error-extra").hidden = !unconfirmed;
+  if (unconfirmed) say($("submit-error-extra"), "errUnconfirmedExtra");
+  const row = $("submit-error-detail-row");
+  row.hidden = !detail;
+  if (detail) {
+    say($("submit-error-detail-label"), "serverSaid");
+    $("submit-error-detail").textContent = detail; // server text is untrusted: textContent only
+  }
+  $("submit-error").hidden = false;
+}
+function validReceipt(j) {
+  return !!j && typeof j === "object" && Number.isSafeInteger(j.leafIndex) && j.leafIndex >= 0 &&
+    !!j.entry && typeof j.entry === "object" && typeof j.entry.documentHash === "string" && HEX64.test(j.entry.documentHash) &&
+    Number.isFinite(j.entry.submittedAt) && Array.isArray(j.inclusionProof) &&
+    j.inclusionProof.every((p) => typeof p === "string" && HEX64.test(p)) &&
+    validHead(j.treeHead) && j.leafIndex < j.treeHead.treeSize;
+}
+
+$("entry-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  submitEntry();
+});
+
+async function submitEntry() {
+  if (submitting || submitBlocker() !== null) return;
+  const hash = f.digest.toLowerCase();
+  const label = labelInput.value.trim();
+  // Only the fingerprint and the label the visitor typed. Never the filename, size or type.
+  const body = JSON.stringify({ documentHash: hash, metadata: label ? { label } : {} });
+  submitting = true;
+  hideSubmitError();
+  updateSubmit();
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), POST_TIMEOUT);
+  let res = null, text = null;
+  try {
+    res = await fetch("/entries", {
+      method: "POST", cache: "no-store", credentials: "same-origin", signal: ctrl.signal,
+      headers: { "Content-Type": "application/json", Accept: "application/json" }, body
+    });
+    text = await res.text();
+  } catch (e) {
+    res = null;
+  }
+  clearTimeout(timer);
+  submitting = false;
+
+  if (!res || text === null) return unconfirmed("errUnconfirmed");
+  if (res.ok) {
+    let j = null;
+    try { j = JSON.parse(text); } catch (e) {}
+    if (!validReceipt(j)) return unconfirmed("errUnconfirmed");
+    if (j.entry.documentHash.toLowerCase() !== hash) return unconfirmed("errMismatch");
+    receipt = { raw: text, data: j };
+    consent.checked = false;
+    updateSubmit();
+    renderReceipt();
+    $("receipt").hidden = false;
+    $("receipt-title").focus();
+    announce(t("receiptAnnounce"));
+    refreshStatus();
+    return;
+  }
+
+  let detail = null;
