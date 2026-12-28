@@ -8,11 +8,21 @@ const int ExitFailed = 1;
 const int ExitBadInput = 2;
 
 const string Usage = """
+    DeedLog: check document fingerprints and signed log receipts.
+
     usage:
       deedlog verify <receipt.json> --key <public-key> [--document <file>]
+          Check a receipt offline: the tree head signature and the inclusion proof.
+          With --document, also check that the file matches the recorded fingerprint.
       deedlog check-consistency <old-sth.json> <new-sth.json> <proof.json> --key <public-key>
+          Check offline that the newer tree head keeps every entry of the older one, in order.
       deedlog follow --log <url> --key <public-key> --state <last-sth.json>
+          Fetch the log's latest tree head, prove it extends the saved one, then save it.
       deedlog hash <file>
+          Print the file's SHA-256 fingerprint. Runs locally and sends nothing.
+
+    example:
+      deedlog verify receipt.json --key public-key.json --document sample.pdf
 
     <public-key> is a file holding the log's base64 Ed25519 public key, or the JSON from GET /public-key.
     exit codes: 0 verified, 1 verification failed, 2 bad input
