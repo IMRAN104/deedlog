@@ -134,6 +134,21 @@ app.MapPost("/entries", async (HttpContext http, EntryAppender appender, ILogger
     }
 });
 
+// The status page is one self-contained file compiled into the assembly, so there is no static
+// file middleware and no other path starts serving files. Its headers apply to this route only.
+var statusPage = LoadStatusPage();
+app.MapGet("/", (HttpContext http) =>
+{
+    var headers = http.Response.Headers;
+    headers.ContentSecurityPolicy =
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; " +
+        "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+    headers.XContentTypeOptions = "nosniff";
+    headers["Referrer-Policy"] = "no-referrer";
+    headers.CacheControl = "no-cache";
+    return Results.Bytes(statusPage, "text/html; charset=utf-8");
+});
+
 app.MapGet("/sth", (TransparencyLog log) => log.CurrentHead);
 
 app.MapGet("/public-key", (TransparencyLog log) =>
@@ -177,6 +192,15 @@ app.MapGet("/proof/consistency", (long from, long? to, TransparencyLog log) =>
 });
 
 app.Run();
+
+static byte[] LoadStatusPage()
+{
+    using var stream = typeof(Program).Assembly.GetManifestResourceStream("DeedLog.Api.Pages.index.html")
+        ?? throw new InvalidOperationException("status page resource DeedLog.Api.Pages.index.html is missing");
+    using var copy = new MemoryStream();
+    stream.CopyTo(copy);
+    return copy.ToArray();
+}
 
 static bool IsJsonContentType(string? contentType)
 {

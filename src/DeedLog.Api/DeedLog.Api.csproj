@@ -9,6 +9,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Remove="Pages\index.html" />
+    <EmbeddedResource Include="Pages\index.html" LogicalName="DeedLog.Api.Pages.index.html" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="DeedLog.Tests" />
   </ItemGroup>
 
