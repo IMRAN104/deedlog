@@ -2,7 +2,7 @@
 
 A tamper-evident, append-only audit log for legal documents, built on the Certificate Transparency Merkle tree (RFC 6962).
 
-**Live demo:** [wake page](https://fcho4mcew4r6qzguudpxykah3e0orhjn.lambda-url.ap-southeast-2.on.aws/) then https://deedlog.demos.imranemon.xyz/sth
+**Live demo:** [wake page](https://fcho4mcew4r6qzguudpxykah3e0orhjn.lambda-url.ap-southeast-2.on.aws/) then https://deedlog.demos.imranemon.xyz/
 
 The demo server sleeps when idle to save cost, so press the wake button first and give it a minute.
 
@@ -117,6 +117,8 @@ dotnet run --project src/DeedLog.Cli -- verify receipt.json --key log.pub --docu
 # OK: contract.pdf matches the receipt; leaf 0 is in the signed tree of size 1 (root 9cb056857a79d3c8..., signed 2026-12-11 14:11:24 UTC)
 ```
 
+Then open http://127.0.0.1:5080/ for the status page (see below).
+
 Or with Docker, API only, no other services:
 
 ```bash
@@ -126,6 +128,28 @@ docker compose up --build    # listens on localhost:5080, data in the deedlog-da
 The compose file and image have not been run by me in the environment these docs were last checked
 in, because it has no Docker daemon. CI builds the image with `docker build .` but does not start a
 container from it.
+
+### Status page
+
+`GET /` serves a single page that explains the log and shows it working:
+
+- The latest signed tree head (entry count, signing time in UTC, root hash, signature) and the
+  public key, each with a copy button, fetched from `/sth` and `/public-key`. The page shows that it
+  is connected, not that the signature is valid; checking the signature is the CLI's job.
+- A file picker that computes the SHA-256 fingerprint in the browser with Web Crypto (up to 50 MiB).
+  The file never leaves the browser.
+- An optional step that posts only `{"documentHash": ..., "metadata": {"label": ...}}` to
+  `/entries`, after a warning that the entry is public and permanent and a consent checkbox. The
+  receipt can be downloaded as `receipt.json` and checked with `deedlog verify`.
+- A short explanation with an example tree, a glossary and what a receipt does not prove.
+- English and Bengali, and light and dark themes. Only `ie.theme` and `ie.lang` are kept in
+  `localStorage`.
+
+The page is one HTML file (`src/DeedLog.Api/Pages/index.html`) compiled into the API assembly, with
+inline CSS and JavaScript and no external fonts, scripts or images. It is served with a
+Content-Security-Policy (`default-src 'none'`, `connect-src 'self'`, `frame-ancestors 'none'`, and
+inline script and style allowed), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`
+and `Cache-Control: no-cache`. These headers apply to `/` only; the API routes are unchanged.
 
 ### Configuration
 
@@ -231,6 +255,7 @@ hashes. These are one-machine numbers from a script, not a benchmark.
 
 | Method | Path | What it does |
 |---|---|---|
+| `GET` | `/` | The status page described above (HTML). |
 | `POST` | `/entries` | Body `{"documentHash": "<64 hex>", "metadata": {"key": "value"}}`. Returns the receipt. |
 | `GET` | `/sth` | Current signed tree head. |
 | `GET` | `/public-key` | Returns `{"algorithm": "Ed25519", "publicKey": "<base64>"}`. The CLI accepts this JSON as a key file. |
@@ -309,7 +334,7 @@ arguments are errors (exit 2), so a typo such as `--doc` cannot turn a document 
 
 ```text
 src/DeedLog.Core   tree, proofs, tree head signing, entries and receipts. No ASP.NET, no storage.
-src/DeedLog.Api    minimal API, the single writer, SQLite storage
+src/DeedLog.Api    minimal API, the single writer, SQLite storage, the status page (Pages/index.html)
 src/DeedLog.Cli    deedlog verify / check-consistency / follow / hash
 tests/DeedLog.Tests
 scripts/demo.sh    the tamper demo above
@@ -320,10 +345,10 @@ Dockerfile, docker-compose.yml   API only, no other services
 
 ## Testing
 
-`dotnet test` runs 161 test cases from 95 test methods. The method count comes from the source
-attributes: 74 `[Fact]`, 5 `[UnixOnlyFact]` and 16 `[Theory]` methods carrying 82 `[InlineData]`
-rows, so 74 + 5 + 82 = 161 cases once theories are expanded. The last run on Linux with the .NET 10
-SDK reported 161 passed, 0 failed, 0 skipped. The 5 Unix-only tests skip themselves on Windows,
+`dotnet test` runs 166 test cases from 100 test methods. The method count comes from the source
+attributes: 79 `[Fact]`, 5 `[UnixOnlyFact]` and 16 `[Theory]` methods carrying 82 `[InlineData]`
+rows, so 79 + 5 + 82 = 166 cases once theories are expanded. The last run on Linux with the .NET 10
+SDK reported 166 passed, 0 failed, 0 skipped. The 5 Unix-only tests skip themselves on Windows,
 where nothing has been run. On the sandbox machine used for that run, `DOTNET_SYSTEM_NET_DISABLEIPV6=1`
 was set because of its network setup. I did not run without it there.
 
