@@ -54,7 +54,47 @@ public sealed class StatusPageTests : IDisposable
         Assert.DoesNotContain("<script src", html);
         Assert.DoesNotContain("<link rel=\"stylesheet\"", html);
         Assert.DoesNotContain("@import", html);
-        Assert.DoesNotContain("innerHTML", html);
+    }
+
+    [Theory]
+    [InlineData("innerHTML")]
+    [InlineData("outerHTML")]
+    [InlineData("insertAdjacentHTML")]
+    [InlineData("document.write")]
+    [InlineData("eval(")]
+    [InlineData("new Function")]
+    public async Task Status_page_never_builds_html_or_code_from_strings(string banned)
+    {
+        await using var app = StartApi();
+        var html = await app.CreateClient().GetStringAsync("/");
+
+        Assert.DoesNotContain(banned, html);
+    }
+
+    [Fact]
+    public async Task Head_on_the_root_returns_200_with_the_page_headers_and_no_body()
+    {
+        await using var app = StartApi();
+        var http = app.CreateClient();
+
+        var response = await http.SendAsync(new HttpRequestMessage(HttpMethod.Head, "/"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(ExpectedCsp, Assert.Single(response.Headers.GetValues("Content-Security-Policy")));
+        Assert.Empty(await response.Content.ReadAsByteArrayAsync());
+    }
+
+    [Fact]
+    public async Task Status_page_treats_5xx_replies_as_unconfirmed_and_links_to_the_cli()
+    {
+        await using var app = StartApi();
+        var html = await app.CreateClient().GetStringAsync("/");
+
+        // A 5xx can follow a committed entry, so it must take the no-retry path, not the plain error path.
+        Assert.Contains("if (res.status >= 500) return unconfirmed(", html);
+        Assert.Contains("https://github.com/IMRAN104/deedlog#cli", html);
+        Assert.Contains("dotnet run --project src/DeedLog.Cli -- verify", html);
     }
 
     [Fact]

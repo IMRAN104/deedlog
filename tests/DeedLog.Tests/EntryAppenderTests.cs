@@ -185,7 +185,8 @@ public sealed class EntryAppenderTests : IDisposable
         _store.OnAfterAppend = () => _signer.Dispose();
         _store.Gate.SetResult();
 
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => first.WaitAsync(TimeSpan.FromSeconds(5)));
+        var firstError = await Assert.ThrowsAsync<EntryCommittedException>(() => first.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.IsType<ObjectDisposedException>(firstError.InnerException);
         var queuedError = await Assert.ThrowsAsync<InvalidOperationException>(() => queued.WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.IsType<ObjectDisposedException>(queuedError.InnerException);
 

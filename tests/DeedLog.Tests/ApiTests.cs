@@ -318,6 +318,22 @@ public sealed class ApiTests : IDisposable
         Assert.Equal(0, receipt.LeafIndex);
     }
 
+    [Fact]
+    public async Task Tree_failure_after_commit_returns_500_not_503()
+    {
+        var store = new InMemoryLeafStore();
+        await using var app = StartApi(store);
+        var http = app.CreateClient();
+        store.OnAfterAppend = () => app.Services.GetRequiredService<TreeHeadSigner>().Dispose();
+
+        var hash = Hex.Encode(TestTrees.HashOf("stored but not confirmed"));
+        var response = await http.PostAsJsonAsync("/entries", new { documentHash = hash });
+
+        // 503 means nothing was written. This entry was, so the reply must say something else.
+        await AssertProblemAsync(response, HttpStatusCode.InternalServerError);
+        Assert.Single(store.Rows);
+    }
+
     private static async Task AssertProblemAsync(HttpResponseMessage response, HttpStatusCode expectedStatus)
     {
         Assert.Equal(expectedStatus, response.StatusCode);
