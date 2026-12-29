@@ -127,6 +127,14 @@ app.MapPost("/entries", async (HttpContext http, EntryAppender appender, ILogger
         var receipt = await appender.SubmitAsync(documentHash, body.Metadata ?? new Dictionary<string, string>(), ct);
         return Results.Ok(receipt);
     }
+    catch (EntryCommittedException e)
+    {
+        // Distinct from 503 so that 503 keeps meaning "nothing was written".
+        logger.LogError(e, "entry was stored but its receipt could not be produced");
+        return Results.Problem(
+            "the entry may have been recorded but the log could not confirm it; do not resubmit",
+            statusCode: StatusCodes.Status500InternalServerError);
+    }
     catch (Exception e) when (e is not OperationCanceledException)
     {
         logger.LogError(e, "entry submission failed");
@@ -137,7 +145,7 @@ app.MapPost("/entries", async (HttpContext http, EntryAppender appender, ILogger
 // The status page is one self-contained file compiled into the assembly, so there is no static
 // file middleware and no other path starts serving files. Its headers apply to this route only.
 var statusPage = LoadStatusPage();
-app.MapGet("/", (HttpContext http) =>
+app.MapMethods("/", [HttpMethods.Get, HttpMethods.Head], (HttpContext http) =>
 {
     var headers = http.Response.Headers;
     headers.ContentSecurityPolicy =

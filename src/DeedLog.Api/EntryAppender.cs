@@ -108,7 +108,7 @@ public sealed class EntryAppender(
             // indices that are already in the table, so stop and let a restart rebuild from storage.
             _broken = e;
             logger.LogCritical(e, "batch of {Count} entries was stored but not added to the tree, stopping", batch.Count);
-            Fail(batch, e);
+            Fail(batch, new EntryCommittedException(e));
             _queue.Writer.TryComplete();
             lifetime.StopApplication();
         }
@@ -171,3 +171,10 @@ public sealed class EntryAppender(
         IReadOnlyDictionary<string, string> Metadata,
         TaskCompletionSource<Receipt> Done);
 }
+
+/// <summary>
+/// The entry was written to storage but the log could not hand out its receipt. It reappears after
+/// a restart, so callers must not treat this as a rejection and resubmit.
+/// </summary>
+public sealed class EntryCommittedException(Exception inner)
+    : Exception("the entry was stored but its receipt could not be produced", inner);

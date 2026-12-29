@@ -62,8 +62,8 @@ body {
   margin: 0; font-family: var(--font-sans); font-size: var(--text-base); line-height: 1.5;
   color: var(--text-primary); background: var(--bg); overflow-wrap: break-word;
 }
-:lang(bn) { font-family: var(--font-bengali); letter-spacing: normal; line-height: 1.7; }
-[lang="en"] { font-family: inherit; }
+html:lang(bn) body { font-family: var(--font-bengali); letter-spacing: normal; line-height: 1.7; }
+:where([lang="en"]) { font-family: inherit; }
 code, pre, kbd, samp, .identifier { font-family: var(--font-mono); }
 .identifier { overflow-wrap: anywhere; word-break: break-all; }
 .numeric { font-variant-numeric: tabular-nums lining-nums; }
@@ -120,6 +120,7 @@ svg { flex-shrink: 0; }
 .language-select { padding-inline: var(--space-2); border-color: var(--border-strong); }
 .icon-button:hover, .language-select:hover { background: var(--surface-subtle); color: var(--text-primary); }
 .menu-toggle { display: none; }
+@media (min-width: 48rem) { .primary-nav { order: 1; } .header-actions { order: 2; } }
 @media (max-width: 47.99rem) {
   .header-inner { min-height: 56px; gap: var(--space-2); }
   .brand-name, .brand-divider { display: none; }
@@ -138,6 +139,8 @@ svg { flex-shrink: 0; }
 .footer-top, .footer-bottom, .footer-brand, .footer-links { display: flex; align-items: center; }
 .footer-top, .footer-bottom { justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; }
 .footer-brand { gap: var(--space-3); min-height: 44px; text-decoration: none; color: var(--text-primary); }
+.footer-identity { display: grid; gap: var(--space-1); }
+.footer-identity > span { color: var(--text-secondary); font-size: var(--text-sm); }
 .footer-identity strong { font-family: var(--font-wordmark); font-size: var(--text-base); font-weight: var(--weight-semibold); letter-spacing: -0.015em; color: var(--accent); }
 .footer-links { gap: var(--space-5); flex-wrap: wrap; }
 .footer-links a {
@@ -233,6 +236,7 @@ main:focus { outline: none; }
 .muted { color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.6; }
 .meta { color: var(--text-muted); font-size: var(--text-xs); line-height: 1.55; }
 :lang(bn) .meta { font-size: var(--text-sm); color: var(--text-secondary); }
+.dropzone .meta { color: var(--text-secondary); }
 .stack { display: grid; gap: var(--space-4); min-width: 0; }
 .stack-sm { display: grid; gap: var(--space-2); min-width: 0; }
 
@@ -374,13 +378,6 @@ pre.json, pre.cli {
       <a class="product-name" href="/" lang="en">DeedLog</a>
     </div>
 
-    <nav class="primary-nav" id="primary-nav" aria-label="Projects" data-i18n-aria="projectsNav">
-      <a href="https://shadowdiff.demos.imranemon.xyz/" lang="en">ShadowDiff</a>
-      <a href="https://seathold.demos.imranemon.xyz/" lang="en">SeatHold</a>
-      <a href="https://deedlog.demos.imranemon.xyz/" aria-current="page" lang="en">DeedLog</a>
-      <a href="https://settle.demos.imranemon.xyz/" lang="en">Settle</a>
-    </nav>
-
     <div class="header-actions">
       <label class="sr-only" for="language" data-i18n="language">Language</label>
       <select class="language-select" id="language" name="language">
@@ -402,6 +399,13 @@ pre.json, pre.cli {
         </svg>
       </button>
     </div>
+
+    <nav class="primary-nav" id="primary-nav" aria-label="Projects" data-i18n-aria="projectsNav">
+      <a href="https://shadowdiff.demos.imranemon.xyz/" lang="en">ShadowDiff</a>
+      <a href="https://seathold.demos.imranemon.xyz/" lang="en">SeatHold</a>
+      <a href="https://deedlog.demos.imranemon.xyz/" aria-current="page" lang="en">DeedLog</a>
+      <a href="https://settle.demos.imranemon.xyz/" lang="en">Settle</a>
+    </nav>
   </div>
 </header>
 
@@ -488,7 +492,7 @@ pre.json, pre.cli {
       </div>
 
       <form class="steps" id="entry-form" novalidate>
-        <div class="step" aria-labelledby="step1-title">
+        <div class="step" role="group" aria-labelledby="step1-title">
           <h3 class="h3" id="step1-title" data-i18n="step1">1. Choose a file</h3>
           <div class="dropzone" id="dropzone">
             <p data-i18n="dropHere">Drop a file here</p>
@@ -516,7 +520,7 @@ pre.json, pre.cli {
           </div>
         </div>
 
-        <div class="step" aria-labelledby="step2-title">
+        <div class="step" role="group" aria-labelledby="step2-title">
           <div class="step-title">
             <h3 class="h3" id="step2-title" data-i18n="step2">2. Record its fingerprint</h3>
             <span class="badge badge-neutral" data-i18n="optional">Optional</span>
@@ -688,6 +692,8 @@ pre.json, pre.cli {
           <button class="btn btn-secondary" type="button" data-copy="cli-cmd" data-copy-name="copyCliName" aria-label="Copy CLI command" data-i18n-aria="copyCli"><span data-i18n="copy">Copy</span></button>
           <button class="btn btn-secondary" type="button" id="pk-download" aria-describedby="pk-download-reason" disabled><span data-i18n="downloadKey">Download</span> <code lang="en">public-key.json</code></button>
         </div>
+        <p class="muted"><a href="https://github.com/IMRAN104/deedlog#cli" data-i18n="cliGet">Get the DeedLog CLI</a></p>
+        <p class="muted"><span data-i18n="cliBuild">Build it from source with the .NET 10 SDK:</span> <code dir="ltr">dotnet run --project src/DeedLog.Cli -- verify …</code></p>
         <p class="meta" id="pk-download-reason" hidden data-i18n="keyDownloadReason">The public key is not available right now. Refresh the log status to try again.</p>
         <p class="muted" data-i18n="trustNote">Replace sample.pdf with your file's path. A key downloaded from this same server proves nothing on its own. For independent assurance, confirm the public key through a source you trust, and keep that copy.</p>
         <details>
@@ -712,7 +718,7 @@ pre.json, pre.cli {
           <rect width="24" height="24" rx="5" fill="var(--logo-bg)"/>
           <path fill="var(--logo-fg)" d="M4 5H9V7H7.5V17H9V19H4V17H5.5V7H4Z M11 5H20V7H13V11H19V13H13V17H20V19H11Z"/>
         </svg>
-        <span class="footer-identity"><strong lang="en">Imran Emon</strong></span>
+        <span class="footer-identity"><strong lang="en">Imran Emon</strong><span lang="en">Senior .NET Engineer</span></span>
       </a>
       <nav class="footer-links" aria-label="Footer" data-i18n-aria="footerNav">
         <a href="https://shadowdiff.demos.imranemon.xyz/" lang="en">ShadowDiff</a>
@@ -720,6 +726,7 @@ pre.json, pre.cli {
         <a href="https://deedlog.demos.imranemon.xyz/" aria-current="page" lang="en">DeedLog</a>
         <a href="https://settle.demos.imranemon.xyz/" lang="en">Settle</a>
         <a href="https://github.com/IMRAN104" lang="en">GitHub</a>
+        <a href="https://github.com/IMRAN104/deedlog" lang="en">DeedLog source</a>
       </nav>
     </div>
     <div class="footer-bottom">
@@ -806,6 +813,7 @@ const I18N = {
     verifyEyebrow: "03 / Independent verification", verifyTitle: "Check a receipt on your own machine.",
     verifyIntro: "With the DeedLog CLI, you can check the signature, the inclusion proof and the original file without connecting to the log.",
     copyCli: "Copy CLI command", downloadKey: "Download",
+    cliGet: "Get the DeedLog CLI", cliBuild: "Build it from source with the .NET 10 SDK:",
     keyDownloadReason: "The public key is not available right now. Refresh the log status to try again.",
     trustNote: "Replace sample.pdf with your file's path. A key downloaded from this same server proves nothing on its own. For independent assurance, confirm the public key through a source you trust, and keep that copy.",
     exploreApi: "Explore the API",
@@ -826,14 +834,15 @@ const I18N = {
     labelCount: "{n} of {max} characters", labelTooLong: "The label can be at most {max} characters. It has {n} now.",
     reasonNoFile: "Choose a file first.", reasonHashing: "Wait for the fingerprint.",
     reasonConsent: "Tick the box above to confirm.", reasonLabel: "Shorten the label.",
+    reasonSaveReceipt: "Download or copy your current receipt first. The log will not give it to you again.",
     reasonSubmitting: "Recording the entry. The file and label are locked until it finishes.",
     err400: "The log did not accept this entry.", err413: "The entry is too large. Shorten the label.",
     err415: "The page sent the entry in the wrong format. Reload the page and try again.",
-    err503: "The log is not accepting entries right now. Try again later.",
+    err503: "The log could not confirm this entry. It may or may not have been recorded.",
     errOther: "The log returned an unexpected response (HTTP {status}).",
     errUnconfirmed: "We couldn't confirm whether your entry was recorded.",
-    errMismatch: "The log's reply did not match the fingerprint that was sent.",
-    errUnconfirmedExtra: "The reply was lost or could not be read, so the entry may have been recorded. Submitting again may create a duplicate. This page will not retry on its own. If you still want to submit, tick the box again.",
+    errMismatch: "The log's reply did not match the fingerprint and label that were sent.",
+    errUnconfirmedExtra: "The reply was lost, could not be read or reported a server error, so the entry may have been recorded. If it was recorded, this page cannot get its receipt back. Submitting again may create a duplicate. This page will not retry on its own. If you still want to submit, tick the box again.",
     serverSaid: "Message from the server (not translated):",
     copied: "Copied", copiedAnnounce: "{name} copied.",
     copyFailed: "Couldn't copy {name}. The value is selected: copy it manually.",
@@ -859,7 +868,7 @@ const I18N = {
     entries: "এন্ট্রি", signedAt: "স্বাক্ষরের সময় (লগের ঘড়ি অনুযায়ী)", rootHash: "রুট হ্যাশ", copy: "কপি",
     copyRoot: "রুট হ্যাশ কপি করুন", publicKey: "পাবলিক কী", copyKey: "পাবলিক কী কপি করুন", keyUnavailable: "পাবলিক কী পাওয়া যাচ্ছে না।",
     signature: "স্বাক্ষর", copySig: "স্বাক্ষর কপি করুন",
-    staleNote: "শেষ সফল আপডেটের তথ্য দেখানো হচ্ছে। রিফ্রেশ হয়নি।",
+    staleNote: "শেষ সফল আপডেটের তথ্য দেখানো হচ্ছে। রিফ্রেশ ব্যর্থ হয়েছে।",
     lastChecked: "শেষবার দেখা হয়েছে", lastOk: "শেষ সফল আপডেট", refresh: "রিফ্রেশ",
     viewJson: "JSON দেখুন", viewKeyJson: "পাবলিক কী-এর JSON",
     tryEyebrow: "০১ / চেষ্টা করুন", tryTitle: "একটি নথির ফিঙ্গারপ্রিন্ট তৈরি করুন।",
@@ -909,6 +918,7 @@ const I18N = {
     verifyEyebrow: "০৩ / স্বাধীন যাচাই", verifyTitle: "নিজের কম্পিউটারে রসিদ যাচাই করুন।",
     verifyIntro: "DeedLog CLI দিয়ে লগের সঙ্গে সংযোগ ছাড়াই স্বাক্ষর, ইনক্লুশন প্রুফ আর মূল ফাইল যাচাই করা যায়।",
     copyCli: "CLI কমান্ড কপি করুন", downloadKey: "ডাউনলোড করুন",
+    cliGet: "DeedLog CLI কোথায় পাবেন", cliBuild: ".NET 10 SDK দিয়ে সোর্স থেকে বিল্ড করে চালান:",
     keyDownloadReason: "পাবলিক কী এখন পাওয়া যাচ্ছে না। আবার চেষ্টা করতে লগের অবস্থা রিফ্রেশ করুন।",
     trustNote: "sample.pdf-এর জায়গায় আপনার ফাইলের পাথ দিন। এই একই সার্ভার থেকে নেওয়া কী একা কিছু প্রমাণ করে না। নিশ্চিত হতে বিশ্বস্ত কোনো উৎস থেকে পাবলিক কী মিলিয়ে নিন, আর সেই কপিটি রেখে দিন।",
     exploreApi: "API দেখুন",
@@ -929,14 +939,15 @@ const I18N = {
     labelCount: "{max}টির মধ্যে {n}টি অক্ষর", labelTooLong: "লেবেলে সর্বোচ্চ {max}টি অক্ষর রাখা যায়। এখন আছে {n}টি।",
     reasonNoFile: "আগে একটি ফাইল বেছে নিন।", reasonHashing: "ফিঙ্গারপ্রিন্ট তৈরি হওয়া পর্যন্ত অপেক্ষা করুন।",
     reasonConsent: "নিশ্চিত করতে ওপরের ঘরে টিক দিন।", reasonLabel: "লেবেল ছোট করুন।",
+    reasonSaveReceipt: "আগে বর্তমান রসিদটি ডাউনলোড বা কপি করে নিন। লগ এটি আর দ্বিতীয়বার দেবে না।",
     reasonSubmitting: "এন্ট্রি রেকর্ড হচ্ছে। শেষ না হওয়া পর্যন্ত ফাইল আর লেবেল বদলানো যাবে না।",
     err400: "লগ এই এন্ট্রি নেয়নি।", err413: "এন্ট্রিটি খুব বড়। লেবেল ছোট করুন।",
     err415: "পেজটি ভুল ফরম্যাটে এন্ট্রি পাঠিয়েছে। পেজ রিলোড করে আবার চেষ্টা করুন।",
-    err503: "লগ এখন নতুন এন্ট্রি নিচ্ছে না। পরে আবার চেষ্টা করুন।",
+    err503: "লগ এই এন্ট্রি নিশ্চিত করতে পারেনি। এটি রেকর্ড হয়ে থাকতেও পারে, না-ও পারে।",
     errOther: "লগ অপ্রত্যাশিত উত্তর দিয়েছে (HTTP {status})।",
     errUnconfirmed: "এন্ট্রি রেকর্ড হয়েছে কি না, নিশ্চিত হওয়া যায়নি।",
-    errMismatch: "লগের উত্তর পাঠানো ফিঙ্গারপ্রিন্টের সঙ্গে মেলেনি।",
-    errUnconfirmedExtra: "উত্তর পৌঁছায়নি বা পড়া যায়নি, তাই এন্ট্রিটি হয়তো রেকর্ড হয়ে গেছে। আবার জমা দিলে একই এন্ট্রি দুবার হতে পারে। এই পেজ নিজে থেকে আর চেষ্টা করবে না। তবু জমা দিতে চাইলে আবার টিক দিন।",
+    errMismatch: "লগের উত্তর পাঠানো ফিঙ্গারপ্রিন্ট ও লেবেলের সঙ্গে মেলেনি।",
+    errUnconfirmedExtra: "উত্তর পৌঁছায়নি, পড়া যায়নি, বা সার্ভারে সমস্যার কথা জানিয়েছে, তাই এন্ট্রিটি হয়তো রেকর্ড হয়ে গেছে। রেকর্ড হয়ে থাকলেও এই পেজ সেটির রসিদ আর ফিরিয়ে আনতে পারবে না। আবার জমা দিলে একই এন্ট্রি দুবার হতে পারে। এই পেজ নিজে থেকে আর চেষ্টা করবে না। তবু জমা দিতে চাইলে আবার টিক দিন।",
     serverSaid: "সার্ভারের বার্তা (অনুবাদ করা হয়নি):",
     copied: "কপি হয়েছে", copiedAnnounce: "{name} কপি হয়েছে।",
     copyFailed: "{name} কপি করা যায়নি। মানটি সিলেক্ট করা আছে, নিজে কপি করে নিন।",
@@ -1076,7 +1087,9 @@ function validHead(j) {
     typeof j.signature === "string" && B64.test(j.signature);
 }
 function validKey(j) {
-  return !!j && typeof j === "object" && typeof j.publicKey === "string" && B64.test(j.publicKey) && typeof j.algorithm === "string";
+  // Ed25519 public keys are 32 bytes, which is 44 base64 characters.
+  return !!j && typeof j === "object" && j.algorithm === "Ed25519" &&
+    typeof j.publicKey === "string" && j.publicKey.length === 44 && B64.test(j.publicKey);
 }
 async function getJson(url, signal) {
   let res;
@@ -1088,7 +1101,7 @@ async function getJson(url, signal) {
   try { return { j: JSON.parse(text), text }; } catch (e) { throw { kind: "invalid" }; }
 }
 
-async function refreshStatus() {
+async function refreshStatus(manual) {
   const gen = ++st.gen;
   st.loading = true;
   renderStatus();
@@ -1110,6 +1123,12 @@ async function refreshStatus() {
     st.keyFail = true;
   }
   renderStatus();
+  // Announce only failures the visitor asked about; background refreshes stay quiet.
+  if (manual && st.headFail) announce(t(statusErrorKey()));
+}
+
+function statusErrorKey() {
+  return navigator.onLine === false ? "offline" : st.headFail === "invalid" ? "invalidResponse" : "headError";
 }
 
 function renderStatus() {
@@ -1136,7 +1155,7 @@ function renderStatus() {
   const showError = !first && !!st.headFail;
   $("status-error").hidden = !showError;
   if (showError) {
-    say($("status-error-text"), navigator.onLine === false ? "offline" : st.headFail === "invalid" ? "invalidResponse" : "headError");
+    say($("status-error-text"), statusErrorKey());
   }
   $("stale-note").hidden = !(showError && st.head);
 
@@ -1159,7 +1178,7 @@ function renderStatus() {
   if (st.key) setText($("pk-value"), st.key.publicKey);
   $("pk-value").classList.toggle("stale-text", st.keyFail);
   $("pk-error").hidden = first || !st.keyFail;
-  document.querySelector('[data-copy="pk-value"]').disabled = !st.key;
+  document.querySelector('[data-copy="pk-value"]').disabled = !(st.key && !st.keyFail);
   const keyOk = !!st.key && !st.keyFail;
   $("pk-download").disabled = !keyOk;
   $("pk-download-reason").hidden = keyOk || first;
@@ -1169,7 +1188,7 @@ function renderStatus() {
   if (st.headOkAt) setText($("last-ok"), fmtDate(st.headOkAt));
 }
 
-function onRefreshClick() { if (!st.loading) refreshStatus(); }
+function onRefreshClick() { if (!st.loading) refreshStatus(true); }
 $("status-refresh").addEventListener("click", onRefreshClick);
 $("status-retry").addEventListener("click", onRefreshClick);
 setInterval(() => {
@@ -1285,7 +1304,10 @@ dropzone.addEventListener("drop", (e) => {
 });
 
 /* ---------- label and consent ---------- */
-const labelLength = () => Array.from(labelInput.value).length; // code points, so Bengali text is not split
+// Count what a reader sees as one letter, so a Bengali conjunct such as "ক্ষ" counts once.
+// Without Intl.Segmenter, fall back to code points. The server limit (1024 UTF-16 units) is far above either.
+const graphemes = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
+const labelLength = () => (graphemes ? Array.from(graphemes.segment(labelInput.value)).length : Array.from(labelInput.value).length);
 function renderLabel() {
   const n = labelLength();
   say($("label-count"), "labelCount", { n: () => fmtNum(labelLength()), max: () => fmtNum(MAX_LABEL) });
@@ -1305,6 +1327,7 @@ function submitBlocker() {
   if (f.state === "reading") return "reasonHashing";
   if (f.state !== "ready" || !f.digest) return "reasonNoFile";
   if (labelLength() > MAX_LABEL) return "reasonLabel";
+  if (receipt && !receipt.saved) return "reasonSaveReceipt";
   if (!consent.checked) return "reasonConsent";
   return null;
 }
@@ -1386,7 +1409,9 @@ async function submitEntry() {
     try { j = JSON.parse(text); } catch (e) {}
     if (!validReceipt(j)) return unconfirmed("errUnconfirmed");
     if (j.entry.documentHash.toLowerCase() !== hash) return unconfirmed("errMismatch");
-    receipt = { raw: text, data: j };
+    const sent = label ? { label } : {};
+    if (JSON.stringify(j.entry.metadata ?? {}) !== JSON.stringify(sent)) return unconfirmed("errMismatch");
+    receipt = { raw: text, data: j, saved: false };
     consent.checked = false;
     updateSubmit();
     renderReceipt();
@@ -1402,7 +1427,10 @@ async function submitEntry() {
     const p = JSON.parse(text);
     if (p && typeof p.detail === "string") detail = p.detail.slice(0, 500);
   } catch (e) {}
-  const map = { 400: "err400", 413: "err413", 415: "err415", 503: "err503" };
+  // A 5xx can follow a committed entry (a gateway timeout, or a crash after the write),
+  // so it is never a definite rejection: take the no-retry path that warns about duplicates.
+  if (res.status >= 500) return unconfirmed(res.status === 503 ? "err503" : "errUnconfirmed");
+  const map = { 400: "err400", 413: "err413", 415: "err415" };
   updateSubmit();
   showSubmitError(map[res.status] || "errOther", { status: res.status }, detail, false);
 }
@@ -1422,7 +1450,7 @@ function renderReceipt() {
   setText($("r-size"), fmtNum(r.treeHead.treeSize));
   setText($("r-time"), fmtDate(r.treeHead.timestamp));
   setText($("r-hash"), r.entry.documentHash);
-  setText($("r-json"), JSON.stringify(r, null, 2));
+  setText($("r-json"), receipt.raw);
 }
 
 function downloadJson(text, filename) {
@@ -1437,7 +1465,20 @@ function downloadJson(text, filename) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-$("r-download").addEventListener("click", () => { if (receipt) downloadJson(receipt.raw, "receipt.json"); });
+function markReceiptSaved() {
+  if (!receipt || receipt.saved) return;
+  receipt.saved = true;
+  updateSubmit();
+}
+$("r-download").addEventListener("click", () => {
+  if (!receipt) return;
+  downloadJson(receipt.raw, "receipt.json");
+  markReceiptSaved();
+});
+// The receipt lives only in this page, and the log never hands it out again.
+window.addEventListener("beforeunload", (e) => {
+  if (receipt && !receipt.saved) { e.preventDefault(); e.returnValue = ""; }
+});
 $("pk-download").addEventListener("click", () => { if (st.keyText && !st.keyFail) downloadJson(st.keyText, "public-key.json"); });
 
 /* ---------- copy ---------- */
@@ -1475,6 +1516,7 @@ async function copyFrom(btn) {
   try {
     if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error("no clipboard");
     await navigator.clipboard.writeText(value);
+    if (id === "r-json") markReceiptSaved();
     btn._msg.hidden = true;
     const span = btn.querySelector("[data-i18n]");
     if (span) {
