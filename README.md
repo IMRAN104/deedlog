@@ -151,6 +151,28 @@ Content-Security-Policy (`default-src 'none'`, `connect-src 'self'`, `frame-ance
 inline script and style allowed), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`
 and `Cache-Control: no-cache`. These headers apply to `/` only; the API routes are unchanged.
 
+A reply of 5xx to the page's `POST /entries` is never treated as a rejection, because a gateway
+timeout or a crash after the write can follow a stored entry. The page unticks consent, warns that
+resubmitting may create a duplicate and does not retry. It also blocks a second submission until the
+current receipt has been downloaded or copied, and asks before the tab is closed while it has not.
+
+The automated tests check the page's headers and static content only, not its behavior. These
+browser checks were run by hand in headless Chromium (Playwright's `chrome-headless-shell`) against
+a local API, with `/entries`, `/sth` and `/public-key` replies stubbed where noted:
+
+- a stubbed 502 and 503 on `POST /entries` untick consent, disable submit and show the duplicate
+  warning
+- a real submission with a label shows the receipt JSON exactly as the server sent it, and a second
+  submission stays blocked until the receipt is copied
+- a stubbed receipt whose `metadata.label` differs from the one sent takes the unconfirmed path
+- in Bengali, the CLI command, receipt JSON, API paths and `receipt.json` button text are monospace
+- the label counter counts "ক্ষ" as one character
+- when `/sth` and `/public-key` fail after a click on Refresh, the error is announced and the public
+  key copy button is disabled
+- at 360 px with the project menu open, Tab moves from the menu button to the first project link;
+  at 1024 px the header reads brand, projects, then language and theme
+- no horizontal overflow at 320 and 768 px in English and Bengali
+
 ### Configuration
 
 There is no config file to edit. Two settings, read from `appsettings.json`, environment variables
@@ -255,7 +277,7 @@ hashes. These are one-machine numbers from a script, not a benchmark.
 
 | Method | Path | What it does |
 |---|---|---|
-| `GET` | `/` | The status page described above (HTML). |
+| `GET`, `HEAD` | `/` | The status page described above (HTML). |
 | `POST` | `/entries` | Body `{"documentHash": "<64 hex>", "metadata": {"key": "value"}}`. Returns the receipt. |
 | `GET` | `/sth` | Current signed tree head. |
 | `GET` | `/public-key` | Returns `{"algorithm": "Ed25519", "publicKey": "<base64>"}`. The CLI accepts this JSON as a key file. |
@@ -305,7 +327,8 @@ Every error is RFC 7807 Problem Details (`application/problem+json`) with `type`
 | 405 | Wrong method for a known path, with an `Allow` header. |
 | 413 | Request body over 256 KiB. |
 | 415 | `POST /entries` with a missing or non-JSON `Content-Type`. |
-| 503 | `POST /entries` when the log cannot take the entry: the store failed to write, or the writer stopped after an earlier failure. |
+| 500 | `POST /entries` when the entry was written to storage but the in-memory tree did not take it. The entry may have been recorded and reappears after the restart that follows, so do not resubmit. |
+| 503 | `POST /entries` when the log cannot take the entry and nothing was written: the store failed to write, or the writer stopped after an earlier failure. |
 
 Startup is different: if the database cannot be opened, read or turned into a tree (for example the
 `leaves` table has a gap in its indices), the process exits instead of serving.
@@ -345,10 +368,10 @@ Dockerfile, docker-compose.yml   API only, no other services
 
 ## Testing
 
-`dotnet test` runs 166 test cases from 100 test methods. The method count comes from the source
-attributes: 79 `[Fact]`, 5 `[UnixOnlyFact]` and 16 `[Theory]` methods carrying 82 `[InlineData]`
-rows, so 79 + 5 + 82 = 166 cases once theories are expanded. The last run on Linux with the .NET 10
-SDK reported 166 passed, 0 failed, 0 skipped. The 5 Unix-only tests skip themselves on Windows,
+`dotnet test` runs 175 test cases from 104 test methods. The method count comes from the source
+attributes: 82 `[Fact]`, 5 `[UnixOnlyFact]` and 17 `[Theory]` methods carrying 88 `[InlineData]`
+rows, so 82 + 5 + 88 = 175 cases once theories are expanded. The last run on Linux with the .NET 10
+SDK reported 175 passed, 0 failed, 0 skipped. The 5 Unix-only tests skip themselves on Windows,
 where nothing has been run. On the sandbox machine used for that run, `DOTNET_SYSTEM_NET_DISABLEIPV6=1`
 was set because of its network setup. I did not run without it there.
 
